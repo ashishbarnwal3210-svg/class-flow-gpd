@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ChangeEvent } from 'react';
-import { Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion, MotionConfig } from 'framer-motion';
 import { z } from 'zod';
@@ -312,11 +312,24 @@ function Dashboard({user}:{user:Profile|null}) {
 function ResourceRow({resources,loading}:{resources:any[];loading:boolean}) { if (loading) return <div className="resource-row"><div className="skeleton-card"/><div className="skeleton-card"/><div className="skeleton-card"/></div>; if (!resources.length) return <div className="empty-card"><span className="soft-icon"><BookOpen size={17}/></span><div><b>No pinned resources to show just yet</b><p>Campus admins and subadmins can pin important class documents from the library.</p></div><Link to="/library" className="text-button">Browse library <ArrowRight size={14}/></Link></div>; return <div className="resource-row">{resources.map(r=><Link to={`/library?resource=${r.id}`} className="resource-tile glass-panel" key={r.id}><span className="resource-file-icon">{r.is_pinned?<Pin size={15} fill="#f59e0b" color="#f59e0b"/>:<FileText size={17}/>}</span><span className="resource-tile-title">{r.title}</span><small>{r.category}{r.is_pinned?' · 📌 Pinned':''} · {r.resource_files?.length||0} files</small><span className="tile-arrow"><ArrowRight size={13}/></span></Link>)}</div>; }
 
 function LibraryPage({user}:{user:Profile|null}) {
+  const [searchParams] = useSearchParams();
+  const targetResourceId = searchParams.get('resource');
   const [q,setQ]=useState('');const safeQuery=q.trim().replace(/[^\p{L}\p{N}\s_-]/gu,''); const [category,setCategory]=useState(''); const [sort,setSort]=useState('newest'); const [filterOpen,setFilterOpen]=useState(false);const [branchFilter,setBranchFilter]=useState('');const [semesterFilter,setSemesterFilter]=useState('');const [subjectFilter,setSubjectFilter]=useState('');
   const filterBranches=useQuery({queryKey:['branches'],enabled:!!supabase&&!!user,queryFn:async()=>{const {data,error}=await requireBackend().from('branches').select('id,name').eq('is_active',true).order('name');if(error)throw error;return data??[];}});
   const filterSemesters=useQuery({queryKey:['semesters'],enabled:!!supabase&&!!user,queryFn:async()=>{const {data,error}=await requireBackend().from('semesters').select('id,name,number').eq('is_active',true).order('number');if(error)throw error;return data??[];}});
   const filterSubjects=useQuery({queryKey:['library-subjects',branchFilter,semesterFilter],enabled:!!supabase&&!!user,queryFn:async()=>{let q=requireBackend().from('subjects').select('id,name,branch_id,semester_id').eq('is_active',true).order('name');if(branchFilter)q=q.eq('branch_id',branchFilter);if(semesterFilter)q=q.eq('semester_id',semesterFilter);const {data,error}=await q;if(error)throw error;return data??[];}});
   const query=useQuery({queryKey:['resources',q,category,sort,branchFilter,semesterFilter,subjectFilter],enabled:!!supabase&&!!user,queryFn:async()=>{let request=requireBackend().from('resources').select('id,title,description,category,assignment_type,branch_id,semester_id,subject_id,unit_module,tags,page_count,external_url,created_at,updated_at,profiles:profiles!resources_uploaded_by_fkey(full_name,classflow_id),subject:subjects!resources_subject_id_fkey(name),branch:branches!resources_branch_id_fkey(name),semester:semesters!resources_semester_id_fkey(name),resource_files(id,original_name,mime_type,size_bytes,storage_path)').eq('is_published',true).is('deleted_at',null).is('resource_files.deleted_at',null);if(safeQuery) request=request.or(`title.ilike.%${safeQuery}%,description.ilike.%${safeQuery}%,unit_module.ilike.%${safeQuery}%`);if(category)request=request.eq('category',category);if(branchFilter)request=request.or(`branch_id.eq.${branchFilter},branch_id.is.null`);if(semesterFilter)request=request.or(`semester_id.eq.${semesterFilter},semester_id.is.null`);if(subjectFilter)request=request.or(`subject_id.eq.${subjectFilter},subject_id.is.null`);if(sort==='oldest')request=request.order('created_at',{ascending:true});else if(sort==='title')request=request.order('title',{ascending:true});else request=request.order('updated_at',{ascending:false});request=request.limit(60);const {data,error}=await request;if(error)throw error;const results=(data??[]) as unknown as Resource[];if(sort==='downloads'){const {data:counts,error:countError}=await requireBackend().rpc('resource_download_counts');if(countError)throw countError;const ranking=new Map<string,number>((counts??[]).map((row:any)=>[row.resource_id,Number(row.downloads)] as [string,number]));return results.sort((a,b)=>(ranking.get(b.id)||0)-(ranking.get(a.id)||0));}return results;}});
+
+  useEffect(() => {
+    if (!targetResourceId || !query.data?.length) return;
+    const el = document.getElementById(`resource-card-${targetResourceId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.add('highlighted-resource');
+      const timer = setTimeout(() => el.classList.remove('highlighted-resource'), 3000);
+      return () => clearTimeout(timer);
+    }
+  }, [targetResourceId, query.data]);
   return <><PageHeading eyebrow="SHARED KNOWLEDGE" title="Resource library" description="Useful material, thoughtfully shared by your campus." action={<Link to="/upload" className="button button-primary compact"><Plus size={16}/> Share resource</Link>}/>
     <div className="library-search-row"><div className="library-search"><Search size={17}/><input aria-label="Search resources" placeholder="Search notes, subjects, topics..." value={q} onChange={e=>setQ(e.target.value)}/>{q&&<button className="clear-search" onClick={()=>setQ('')}><X size={15}/></button>}</div><button className={`filter-button ${filterOpen?'pressed':''}`} onClick={()=>setFilterOpen(!filterOpen)}><Filter size={16}/> Filters <ChevronDown size={14}/></button><select className="sort-select" value={sort} onChange={e=>setSort(e.target.value)} aria-label="Sort resources"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="downloads">Most downloaded</option><option value="title">Alphabetical</option></select></div>
     {filterOpen&&<div className="filter-panel glass-panel"><span className="filter-label">CATEGORY</span><button className={`filter-chip ${category===''?'active':''}`} onClick={()=>setCategory('')}>All resources</button>{categories.map(c=><button key={c} className={`filter-chip ${category===c?'active':''}`} onClick={()=>setCategory(category===c?'':c)}>{c}</button>)}<span className="filter-label filter-break">ACADEMIC</span><select className="filter-select" value={branchFilter} onChange={e=>{setBranchFilter(e.target.value);setSubjectFilter('');}}><option value="">All branches</option>{filterBranches.data?.map((b:any)=><option key={b.id} value={b.id}>{b.name}</option>)}</select><select className="filter-select" value={semesterFilter} onChange={e=>{setSemesterFilter(e.target.value);setSubjectFilter('');}}><option value="">All semesters</option>{filterSemesters.data?.map((s:any)=><option key={s.id} value={s.id}>{s.name}</option>)}</select><select className="filter-select" value={subjectFilter} onChange={e=>setSubjectFilter(e.target.value)}><option value="">All subjects</option>{filterSubjects.data?.map((s:any)=><option key={s.id} value={s.id}>{s.name}</option>)}</select></div>}
@@ -377,7 +390,11 @@ function ResourceCard({resource:r,user}:{resource:Resource;user:Profile|null}) {
         a.href=url;
         a.download=file.original_name;
         a.rel='noreferrer';
+        document.body.appendChild(a);
         a.click();
+        setTimeout(()=>{
+          try{document.body.removeChild(a);}catch{}
+        },150);
       }
     }catch(e){
       toast(e instanceof Error?e.message:'Download could not be prepared.');
@@ -410,10 +427,11 @@ function ResourceCard({resource:r,user}:{resource:Resource;user:Profile|null}) {
   }
   async function removeResource(){if(!supabase||!user||!canDelete||!window.confirm('Move this resource to the campus archive? You can ask an administrator to restore it.'))return;const {error}=await requireBackend().from('resources').update({deleted_at:new Date().toISOString()}).eq('id',r.id);if(error){toast(error.message);return;}await queryClient.invalidateQueries({queryKey:['resources']});toast('Resource archived.');}
   const first=r.resource_files?.[0];
+  const primaryFile=coverFile||first;
   const isImage=Boolean(coverFile&&isImageFile(coverFile));
   const isPdf=Boolean(coverFile&&isPdfFile(coverFile));
 
-  return <motion.article initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="resource-card glass-panel">
+  return <motion.article initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="resource-card glass-panel" id={`resource-card-${r.id}`}>
     <div className="resource-cover">
       {isPinned&&<span className="resource-cover-pinned"><Pin size={11} fill="currentColor"/> Pinned</span>}
       {coverUrl ? (
@@ -457,9 +475,9 @@ function ResourceCard({resource:r,user}:{resource:Resource;user:Profile|null}) {
         </span>
         <div className="resource-actions">
           {r.external_url&&<a href={r.external_url} target="_blank" rel="noreferrer" className="small-action" aria-label="Open cloud link" title="Open Google Drive / Cloud Link"><ExternalLink size={13}/>Drive</a>}
-          {first&&<>
-            <button className="small-action" onClick={()=>handlePreview(first)} aria-label="Preview resource inside app"><Eye size={13}/>Preview</button>
-            <button className="small-action" onClick={()=>void download(first)} disabled={busy} aria-label="Download resource"><ArrowDownToLine size={13}/>{busy?'…':'Download'}</button>
+          {primaryFile&&<>
+            <button className="small-action" onClick={()=>handlePreview(primaryFile)} aria-label="Preview resource inside app"><Eye size={13}/>Preview</button>
+            <button className="small-action" onClick={()=>void download(primaryFile)} disabled={busy} aria-label="Download resource"><ArrowDownToLine size={13}/>{busy?'…':'Download'}</button>
           </>}
           {canPin&&<button className={`small-action pin-action ${isPinned?'is-pinned':''}`} onClick={()=>void togglePin()} title={isPinned?'Unpin from front page':'Pin to campus front page'} aria-label={isPinned?'Unpin from home':'Pin to home'}>{isPinned?<PinOff size={13}/>:<Pin size={13}/>}{isPinned?'Pinned':'Pin'}</button>}
           {canManage&&<Link to={`/upload?edit=${r.id}`} className="small-action" aria-label="Edit resource"><Pencil size={14}/></Link>}
@@ -553,14 +571,24 @@ function CopilotPage({user}:{user:Profile|null}) {
                       .eq('is_published',true)
                       .is('deleted_at',null)
                       .limit(4);
-                    campusMatches=(found??[]).map(r=>({
-                      id:r.id,
-                      title:r.title,
-                      description:r.description,
-                      category:r.category,
-                      unit_module:r.unit_module,
-                      external_url:r.external_url,
-                      files:(r.resource_files||[]).map((f:any)=>({id:f.id,name:f.original_name,mime_type:f.mime_type,size_bytes:f.size_bytes}))
+                    campusMatches=await Promise.all((found??[]).map(async r=>{
+                      const filesWithUrls=await Promise.all((r.resource_files||[]).map(async (f:any)=>{
+                        let signed_url:string|null=null;
+                        try{
+                          const {data:urlData}=await requireBackend().storage.from('classflow-resources').createSignedUrl(f.storage_path,3600);
+                          signed_url=urlData?.signedUrl||null;
+                        }catch{}
+                        return {id:f.id,name:f.original_name,mime_type:f.mime_type,size_bytes:f.size_bytes,signed_url};
+                      }));
+                      return {
+                        id:r.id,
+                        title:r.title,
+                        description:r.description,
+                        category:r.category,
+                        unit_module:r.unit_module,
+                        external_url:r.external_url,
+                        files:filesWithUrls
+                      };
                     }));
                   }
                 }
@@ -644,7 +672,14 @@ function UploadPage({user}:{user:Profile|null}) {
     try {
       if(!resourceId){const {data:created,error:createError}=await db.from('resources').insert({title:title.trim(),description:description.trim()||null,category,assignment_type:category==='Assignment'?assignment:null,branch_id:null,semester_id:null,subject_id:null,unit_module:unit.trim()||null,tags:tags.split(',').map(s=>s.trim()).filter(Boolean),page_count:pageCount?Number(pageCount):null,external_url:externalUrl.trim()||null,uploaded_by:user.id,is_published:true}).select('id').single();if(createError)throw createError;resourceId=created.id;}else{const {error:updateError}=await db.from('resources').update({title:title.trim(),description:description.trim()||null,category,assignment_type:category==='Assignment'?assignment:null,unit_module:unit.trim()||null,tags:tags.split(',').map(s=>s.trim()).filter(Boolean),page_count:pageCount?Number(pageCount):null,external_url:externalUrl.trim()||null}).eq('id',resourceId);if(updateError)throw updateError;}
       for(const file of files){if(cancelUpload.current){failures.push(`${file.name}: Upload cancelled before starting.`);failedFiles.push(file);continue;}const path=`${user.id}/${resourceId}/${crypto.randomUUID()}-${file.name.replace(/[^\w.\- ]/g,'_')}`;const controller=new AbortController();activeUpload.current=controller;try{await uploadPrivateResourceFile(db,file,path,pct=>setProgress(p=>({...p,[fileKey(file)]:pct})),controller.signal);const {error:metaError}=await db.from('resource_files').insert({resource_id:resourceId,original_name:file.name,storage_path:path,mime_type:resourceMimeType(file),size_bytes:file.size,uploaded_by:user.id,replaces_file_id:replaceTargets[fileKey(file)]||null});if(metaError){await db.storage.from('classflow-resources').remove([path]);throw metaError;}const replaced=replaceTargets[fileKey(file)];if(replaced){const {error:retireError}=await db.from('resource_files').update({deleted_at:new Date().toISOString()}).eq('id',replaced).eq('resource_id',resourceId);if(retireError)toast('New file uploaded, but the previous version could not be retired.');}completed++;}catch(err){await db.storage.from('classflow-resources').remove([path]);setProgress(p=>({...p,[fileKey(file)]:0}));failures.push(`${file.name}: ${err instanceof Error?err.message:'Upload failed'}`);failedFiles.push(file);}finally{activeUpload.current=null;}}
-      if(completed>0&&resourceId){await queryClient.invalidateQueries({queryKey:['resources']});const {data:indexData,error:indexError}=await db.functions.invoke('index-resource',{body:{resource_id:resourceId}});if(indexError||indexData?.error)toast('Resource saved. AI document indexing needs server-side document parser and embedding credentials.');}
+      if(completed>0&&resourceId){
+        await Promise.all([
+          queryClient.invalidateQueries({queryKey:['resources']}),
+          queryClient.invalidateQueries({queryKey:['profile-resources',user.id]}),
+          queryClient.invalidateQueries({queryKey:['dashboard-resources']}),
+          queryClient.invalidateQueries({queryKey:['dashboard-pinned-resources']}),
+        ]);
+        const {data:indexData,error:indexError}=await db.functions.invoke('index-resource',{body:{resource_id:resourceId}});if(indexError||indexData?.error)toast('Resource saved. AI document indexing needs server-side document parser and embedding credentials.');}
       if(completed===0&&files.length>0){if(!retryResourceId&&!editId&&resourceId)await db.from('resources').update({deleted_at:new Date().toISOString()}).eq('id',resourceId);setStatus('error');setErrors(failures.length?failures:['No files were uploaded.']);setFiles(failedFiles);}
       else if(failures.length){setUploadSummary({done:completed,failed:failures});setStatus('partial');setFiles(failedFiles);const failedKeys=new Set(failedFiles.map(fileKey));setReplaceTargets(old=>Object.fromEntries(Object.entries(old).filter(([key])=>failedKeys.has(key))));setRetryResourceId(resourceId);setErrors(failures);}
       else {setUploadSummary({done:completed,failed:[]});setStatus('success');setFiles([]);setRetryResourceId(null);setErrors([]);}
@@ -770,10 +805,28 @@ function Messages({user}:{user:Profile|null}) {
 }
 function ProfilePostTile({resource,user,onSelect}:{resource:Resource;user:Profile;onSelect:(resource:Resource)=>void}) {
   const [coverUrl,setCoverUrl]=useState<string|null>(null);const [imageFailed,setImageFailed]=useState(false);
-  const imageFile=resource.resource_files?.find((file:any)=>file.mime_type?.toLowerCase().startsWith('image/')||/\.(png|jpe?g|gif|webp)$/i.test(file.original_name||''));
-  useEffect(()=>{let cancelled=false;if(!imageFile||!supabase){setCoverUrl(null);return;}void requireBackend().storage.from('classflow-resources').createSignedUrl(imageFile.storage_path,600).then(({data,error})=>{if(!cancelled){setCoverUrl(error?null:data?.signedUrl||null);setImageFailed(Boolean(error));}}).catch(()=>{if(!cancelled)setImageFailed(true);});return()=>{cancelled=true;};},[imageFile?.storage_path,user.id]);
+  const isImageFile=(file:any)=>file?.mime_type?.toLowerCase().startsWith('image/')||/\.(png|jpe?g|gif|webp)$/i.test(file?.original_name||'');
+  const isPdfFile=(file:any)=>file?.mime_type==='application/pdf'||file?.original_name?.toLowerCase().endsWith('.pdf');
+  const targetFile=resource.resource_files?.find(isImageFile)||resource.resource_files?.find(isPdfFile);
+  const isPdf=Boolean(targetFile && isPdfFile(targetFile));
+
+  useEffect(()=>{
+    let cancelled=false;
+    if(!targetFile||!supabase){setCoverUrl(null);return;}
+    void requireBackend().storage.from('classflow-resources').createSignedUrl(targetFile.storage_path,600).then(async ({data,error})=>{
+      if(cancelled||error||!data?.signedUrl)return;
+      if(!isPdf){
+        setCoverUrl(data.signedUrl);
+      }else{
+        const thumb=await getPdfFirstPageThumbnail(data.signedUrl);
+        if(!cancelled&&thumb)setCoverUrl(thumb);
+      }
+    }).catch(()=>{if(!cancelled)setImageFailed(true);});
+    return()=>{cancelled=true;};
+  },[targetFile?.storage_path,user.id,isPdf]);
+
   return <button type="button" className="profile-post-tile" onClick={()=>onSelect(resource)} aria-label={`Open ${resource.title}`}>
-    {coverUrl&&!imageFailed?<img src={coverUrl} alt={resource.title} loading="lazy" onError={()=>setImageFailed(true)}/>:<span className="profile-post-placeholder"><span>{imageFile?<FileImage size={24}/>:<FileText size={24}/>}</span><b>{resource.category}</b><small>{resource.resource_files?.[0]?.original_name||'Class resource'}</small></span>}
+    {coverUrl&&!imageFailed?<img src={coverUrl} alt={resource.title} loading="lazy" onError={()=>setImageFailed(true)}/>:<span className="profile-post-placeholder"><span>{targetFile&&!isPdf?<FileImage size={24}/>:<FileText size={24}/>}</span><b>{resource.category}</b><small>{resource.resource_files?.[0]?.original_name||'Class resource'}</small></span>}
     <span className="profile-post-overlay"><b>{resource.title}</b><small>{resource.resource_files?.length??0} {(resource.resource_files?.length??0)===1?'file':'files'}</small></span>
     {(resource.resource_files?.length||0)>1&&<span className="profile-post-file-count">+{resource.resource_files!.length-1}</span>}
   </button>;

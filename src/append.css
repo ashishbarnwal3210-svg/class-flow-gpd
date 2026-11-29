@@ -791,3 +791,10 @@
     padding: 0 10px !important;
   }
 }
+
+/* Deep-linked target highlight */
+.resource-card.highlighted-resource {
+  box-shadow: 0 0 0 3px #0284c7, 0 16px 36px rgba(2, 132, 199, 0.35) !important;
+  transform: translateY(-4px) !important;
+  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}

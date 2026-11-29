@@ -8,16 +8,19 @@ interface CampusUsersDonutChartProps {
 
 export function CampusUsersDonutChart({ people = [], onSelectRoleFilter }: CampusUsersDonutChartProps) {
   const stats = useMemo(() => {
-    const total = people.length || 1;
+    if (!people || people.length === 0) {
+      return { total: 0, students: 0, subadmins: 0, admins: 0, studentPct: 0, subadminPct: 0, adminPct: 0 };
+    }
+    const total = people.length;
     const students = people.filter((p) => !p.role || p.role === 'student').length;
     const subadmins = people.filter((p) => p.role === 'subadmin').length;
     const admins = people.filter((p) => p.role === 'admin').length;
 
     const studentPct = Math.round((students / total) * 100);
     const subadminPct = Math.round((subadmins / total) * 100);
-    const adminPct = 100 - studentPct - subadminPct;
+    const adminPct = Math.max(0, 100 - studentPct - subadminPct);
 
-    return { total: people.length, students, subadmins, admins, studentPct, subadminPct, adminPct };
+    return { total, students, subadmins, admins, studentPct, subadminPct, adminPct };
   }, [people]);
 
   // SVG circular arc calculations

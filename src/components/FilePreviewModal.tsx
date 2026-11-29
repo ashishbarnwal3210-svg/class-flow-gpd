@@ -89,11 +89,17 @@ export function FilePreviewModal({
     )
   );
 
-  // Reset zoom on document change
+  // Reset zoom on document change and scroll to top on page change
   useEffect(() => {
     setZoomMultiplier(1);
     setPageNum(1);
   }, [file?.storage_path]);
+
+  useEffect(() => {
+    if (containerRef.current) {
+      containerRef.current.scrollTo({ top: 0 });
+    }
+  }, [pageNum]);
 
   // Fetch signed URL when opened
   useEffect(() => {
@@ -317,15 +323,32 @@ export function FilePreviewModal({
     touchStartY.current = null;
   };
 
-  // Hardware / Android Back Button gesture listener & Escape key
+  // Hardware / Android Back Button gesture listener
+  const popStateTriggeredRef = useRef(false);
+
   useEffect(() => {
     if (!isOpen) return;
 
+    popStateTriggeredRef.current = false;
     window.history.pushState({ classflowPreviewOpen: true }, '');
 
     const handlePopState = () => {
+      popStateTriggeredRef.current = true;
       onClose();
     };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      if (!popStateTriggeredRef.current && window.history.state?.classflowPreviewOpen) {
+        window.history.back();
+      }
+    };
+  }, [isOpen, onClose]);
+
+  // Keyboard navigation listener (Escape, Left/Right arrows)
+  useEffect(() => {
+    if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -337,10 +360,8 @@ export function FilePreviewModal({
       }
     };
 
-    window.addEventListener('popstate', handlePopState);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen, isPDF, pageNum, numPages, onClose]);
