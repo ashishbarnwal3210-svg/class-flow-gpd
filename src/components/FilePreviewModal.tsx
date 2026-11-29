@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import * as pdfjsLib from 'pdfjs-dist';
 import { 
   ArrowLeft, ArrowDownToLine, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, 
-  FileText, AlertCircle, Loader2 
+  AlertCircle, Loader2 
 } from 'lucide-react';
 import { requireBackend, supabase } from '../lib/supabase';
 
@@ -42,10 +42,18 @@ export function FilePreviewModal({
   const [pdfDoc, setPdfDoc] = useState<any>(null);
   const [pageNum, setPageNum] = useState(1);
   const [numPages, setNumPages] = useState(0);
-  const [scale, setScale] = useState(1.1);
+  
+  // zoomMultiplier: 1 = exact responsive fit-to-width (100% of screen width)
+  const [zoomMultiplier, setZoomMultiplier] = useState(1);
   const [pageRendering, setPageRendering] = useState(false);
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const renderTaskRef = useRef<any>(null);
+
+  // Swipe gesture tracking
+  const touchStartX = useRef<number | null>(null);
+  const touchStartY = useRef<number | null>(null);
 
   // Text specific state
   const [textContent, setTextContent] = useState<string | null>(null);
@@ -81,6 +89,12 @@ export function FilePreviewModal({
     )
   );
 
+  // Reset zoom on document change
+  useEffect(() => {
+    setZoomMultiplier(1);
+    setPageNum(1);
+  }, [file?.storage_path]);
+
   // Fetch signed URL when opened
   useEffect(() => {
     if (!isOpen || !file || !supabase) {
@@ -89,6 +103,7 @@ export function FilePreviewModal({
       setTextContent(null);
       setError(null);
       setPageNum(1);
+      setZoomMultiplier(1);
       return;
     }
 
@@ -161,10 +176,11 @@ export function FilePreviewModal({
     };
   }, [fileUrl, isPDF]);
 
-  // Render current PDF page on canvas with renderTask cancellation
-  const renderPage = useCallback(async (num: number, currentScale: number) => {
+  // RESPONSIVE FIT-TO-WIDTH CALCULATION AND RENDER
+  const renderPage = useCallback(async (num: number, zoom: number) => {
     if (!pdfDoc || !canvasRef.current) return;
 
+    // Cancel any active rendering task
     if (renderTaskRef.current) {
       try {
         renderTaskRef.current.cancel();
@@ -179,8 +195,23 @@ export function FilePreviewModal({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const viewport = page.getViewport({ scale: currentScale });
+      // 1. Measure container available width
+      const containerEl = containerRef.current;
+      const containerWidth = containerEl ? containerEl.clientWidth : window.innerWidth;
+      
+      // Calculate available width with comfortable side padding (16px total)
+      const availableWidth = Math.max(containerWidth - 16, 260);
+
+      // 2. Get unscaled PDF page dimensions
+      const unscaledViewport = page.getViewport({ scale: 1.0 });
+
+      // 3. Perfect Responsive Fit-to-Width Scale:
+      // When zoom === 1, the page width matches available width EXACTLY — 0 cut-offs!
+      const fitScale = (availableWidth / unscaledViewport.width) * zoom;
+      const viewport = page.getViewport({ scale: fitScale });
+
+      // 4. Sharp High-DPI scaling (up to 2x for Retina clarity)
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
 
       canvas.width = Math.floor(viewport.width * dpr);
       canvas.height = Math.floor(viewport.height * dpr);
@@ -209,12 +240,31 @@ export function FilePreviewModal({
     }
   }, [pdfDoc]);
 
-  // Trigger page render when pageNum, scale, or doc changes
+  // Trigger page render when pageNum, zoomMultiplier, or doc changes
   useEffect(() => {
     if (pdfDoc && isPDF) {
-      void renderPage(pageNum, scale);
+      void renderPage(pageNum, zoomMultiplier);
     }
-  }, [pdfDoc, pageNum, scale, renderPage, isPDF]);
+  }, [pdfDoc, pageNum, zoomMultiplier, renderPage, isPDF]);
+
+  // ResizeObserver to re-fit automatically when orientation or screen width changes
+  useEffect(() => {
+    if (!containerRef.current || !pdfDoc || !isPDF) return;
+
+    let timeoutId: any;
+    const resizeObserver = new ResizeObserver(() => {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => {
+        void renderPage(pageNum, zoomMultiplier);
+      }, 150);
+    });
+
+    resizeObserver.observe(containerRef.current);
+    return () => {
+      clearTimeout(timeoutId);
+      resizeObserver.disconnect();
+    };
+  }, [pdfDoc, pageNum, zoomMultiplier, renderPage, isPDF]);
 
   // Load Text content if text file
   useEffect(() => {
@@ -241,11 +291,36 @@ export function FilePreviewModal({
     };
   }, [fileUrl, isText]);
 
+  // Touch Swipe Gesture handler for mobile page flipping
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 1) {
+      touchStartX.current = e.touches[0].clientX;
+      touchStartY.current = e.touches[0].clientY;
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartX.current === null || touchStartY.current === null) return;
+    const deltaX = e.changedTouches[0].clientX - touchStartX.current;
+    const deltaY = e.changedTouches[0].clientY - touchStartY.current;
+
+    // Trigger page flip on intentional horizontal swipe (> 60px)
+    if (Math.abs(deltaX) > 60 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
+      if (deltaX < 0 && pageNum < numPages) {
+        setPageNum((p) => p + 1); // Swipe Left -> Next Page
+      } else if (deltaX > 0 && pageNum > 1) {
+        setPageNum((p) => p - 1); // Swipe Right -> Prev Page
+      }
+    }
+
+    touchStartX.current = null;
+    touchStartY.current = null;
+  };
+
   // Hardware / Android Back Button gesture listener & Escape key
   useEffect(() => {
     if (!isOpen) return;
 
-    // Push state so Android back gesture closes modal instead of exiting website
     window.history.pushState({ classflowPreviewOpen: true }, '');
 
     const handlePopState = () => {
@@ -286,9 +361,10 @@ export function FilePreviewModal({
   return createPortal(
     <div className="pdf-preview-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="pdf-preview-modal" onClick={(e) => e.stopPropagation()}>
-        {/* Full-Screen Top Navigation Bar with Sleek Professional Back Button */}
+        {/* Sleek, Fully Responsive Top Header */}
         <div className="pdf-preview-header">
-          <div className="pdf-preview-left">
+          {/* Left: Professional Back Button */}
+          <div className="pdf-header-start">
             <button
               type="button"
               className="preview-back-btn"
@@ -299,63 +375,41 @@ export function FilePreviewModal({
               <ArrowLeft size={16} />
               <span>Back</span>
             </button>
-            <div className="pdf-preview-info">
-              <span className="pdf-preview-badge">
-                <FileText size={11} />
-                {isPDF ? 'PDF' : isImage ? 'IMAGE' : isOfficeDoc ? 'OFFICE' : 'FILE'}
-              </span>
-              <div className="pdf-preview-titles">
-                <h3 title={file.original_name}>{file.original_name}</h3>
-                {resourceTitle && <p>{resourceTitle}</p>}
-              </div>
+          </div>
+
+          {/* Center: Title & Page Indicator */}
+          <div className="pdf-header-center">
+            <div className="pdf-preview-titles">
+              <h3 title={file.original_name}>{file.original_name}</h3>
+              {resourceTitle && <p>{resourceTitle}</p>}
             </div>
           </div>
 
-          {/* PDF Page Navigator */}
-          {isPDF && numPages > 0 && (
-            <div className="pdf-preview-pagination">
-              <button
-                type="button"
-                className="icon-button tiny"
-                onClick={() => setPageNum((p) => Math.max(1, p - 1))}
-                disabled={pageNum <= 1 || pageRendering}
-                aria-label="Previous page"
-              >
-                <ChevronLeft size={15} />
-              </button>
-              <span className="pdf-page-counter">
-                <b>{pageNum}</b> / {numPages}
-              </span>
-              <button
-                type="button"
-                className="icon-button tiny"
-                onClick={() => setPageNum((p) => Math.min(numPages, p + 1))}
-                disabled={pageNum >= numPages || pageRendering}
-                aria-label="Next page"
-              >
-                <ChevronRight size={15} />
-              </button>
-            </div>
-          )}
-
-          {/* Zoom & Action Controls */}
-          <div className="pdf-preview-actions">
+          {/* Right: Zoom & Download Controls */}
+          <div className="pdf-header-end">
             {(isPDF || isImage) && (
               <div className="pdf-zoom-group">
                 <button
                   type="button"
                   className="icon-button tiny"
-                  onClick={() => setScale((s) => Math.max(0.6, Number((s - 0.2).toFixed(1))))}
+                  onClick={() => setZoomMultiplier((z) => Math.max(0.65, Number((z - 0.2).toFixed(2))))}
                   aria-label="Zoom out"
                   title="Zoom out"
                 >
                   <ZoomOut size={14} />
                 </button>
-                <span className="zoom-level">{Math.round(scale * 100)}%</span>
+                <button
+                  type="button"
+                  className="zoom-level-btn"
+                  onClick={() => setZoomMultiplier(1)}
+                  title="Reset to Fit Width (100%)"
+                >
+                  {Math.round(zoomMultiplier * 100)}%
+                </button>
                 <button
                   type="button"
                   className="icon-button tiny"
-                  onClick={() => setScale((s) => Math.min(2.5, Number((s + 0.2).toFixed(1))))}
+                  onClick={() => setZoomMultiplier((z) => Math.min(2.5, Number((z + 0.2).toFixed(2))))}
                   aria-label="Zoom in"
                   title="Zoom in"
                 >
@@ -364,7 +418,7 @@ export function FilePreviewModal({
               </div>
             )}
 
-            {/* Clear, isolated Download action */}
+            {/* Prominent, separated Download Button */}
             <button
               type="button"
               className="button primary compact download-cta"
@@ -373,13 +427,18 @@ export function FilePreviewModal({
               aria-label="Download original file"
             >
               <ArrowDownToLine size={13} />
-              <span>{downloading ? 'Downloading…' : 'Download'}</span>
+              <span>Download</span>
             </button>
           </div>
         </div>
 
-        {/* Preview Viewer Body */}
-        <div className="pdf-preview-body">
+        {/* Responsive Document Viewer Canvas Body */}
+        <div 
+          ref={containerRef}
+          className="pdf-preview-body"
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+        >
           {loading && (
             <div className="pdf-preview-loading">
               <Loader2 className="spinner" size={28} />
@@ -397,7 +456,7 @@ export function FilePreviewModal({
             </div>
           )}
 
-          {/* PDF In-App Canvas Viewer */}
+          {/* PDF Canvas: 100% Fit-to-Width Responsive Rendering */}
           {isPDF && !error && (
             <div className="pdf-canvas-wrap">
               <canvas ref={canvasRef} className="pdf-page-canvas" />
@@ -410,7 +469,7 @@ export function FilePreviewModal({
               <img
                 src={fileUrl}
                 alt={file.original_name}
-                style={{ transform: `scale(${scale})` }}
+                style={{ transform: `scale(${zoomMultiplier})` }}
                 onLoad={() => setLoading(false)}
               />
             </div>
@@ -425,7 +484,7 @@ export function FilePreviewModal({
             </div>
           )}
 
-          {/* Office Documents (Word / PowerPoint / Excel) Google Viewer Embed */}
+          {/* Office Documents (Word / PowerPoint / Excel) Embed */}
           {isOfficeDoc && fileUrl && !error && (
             <div className="office-preview-wrap">
               <iframe
@@ -437,18 +496,19 @@ export function FilePreviewModal({
           )}
         </div>
 
-        {/* Mobile Page Switcher Footer for PDFs */}
+        {/* Clean Docked Page Switcher Footer for PDFs */}
         {isPDF && numPages > 1 && (
-          <div className="pdf-preview-footer-mobile">
+          <div className="pdf-preview-footer-dock">
             <button
               type="button"
               className="preview-footer-btn"
               onClick={() => setPageNum((p) => Math.max(1, p - 1))}
               disabled={pageNum <= 1 || pageRendering}
+              aria-label="Previous Page"
             >
-              <ChevronLeft size={14} /> Prev
+              <ChevronLeft size={15} /> <span>Prev</span>
             </button>
-            <span className="pdf-mobile-counter">
+            <span className="pdf-dock-counter">
               Page <b>{pageNum}</b> of {numPages}
             </span>
             <button
@@ -456,8 +516,9 @@ export function FilePreviewModal({
               className="preview-footer-btn"
               onClick={() => setPageNum((p) => Math.min(numPages, p + 1))}
               disabled={pageNum >= numPages || pageRendering}
+              aria-label="Next Page"
             >
-              Next <ChevronRight size={14} />
+              <span>Next</span> <ChevronRight size={15} />
             </button>
           </div>
         )}
