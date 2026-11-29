@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import * as pdfjsLib from 'pdfjs-dist';
 import { 
   ArrowLeft, ArrowDownToLine, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, 
@@ -41,9 +42,10 @@ export function FilePreviewModal({
   const [pdfDoc, setPdfDoc] = useState<any>(null);
   const [pageNum, setPageNum] = useState(1);
   const [numPages, setNumPages] = useState(0);
-  const [scale, setScale] = useState(1.15);
+  const [scale, setScale] = useState(1.1);
   const [pageRendering, setPageRendering] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const renderTaskRef = useRef<any>(null);
 
   // Text specific state
   const [textContent, setTextContent] = useState<string | null>(null);
@@ -121,7 +123,7 @@ export function FilePreviewModal({
     };
   }, [isOpen, file?.storage_path]);
 
-  // Load PDF document once URL is ready
+  // Load PDF document fast once URL is ready
   useEffect(() => {
     if (!fileUrl || !isPDF) return;
 
@@ -130,8 +132,8 @@ export function FilePreviewModal({
 
     const loadingTask = pdfjsLib.getDocument({
       url: fileUrl,
-      cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/',
-      cMapPacked: true,
+      disableRange: false,
+      disableStream: false,
     });
 
     loadingTask.promise.then(
@@ -145,7 +147,7 @@ export function FilePreviewModal({
       },
       () => {
         if (!isCancelled) {
-          setError('Could not render PDF pages directly. You can still download the complete file.');
+          setError('Could not render PDF directly. You can still download the complete file.');
           setLoading(false);
         }
       }
@@ -159,18 +161,25 @@ export function FilePreviewModal({
     };
   }, [fileUrl, isPDF]);
 
-  // Render current PDF page on canvas
+  // Render current PDF page on canvas with renderTask cancellation
   const renderPage = useCallback(async (num: number, currentScale: number) => {
     if (!pdfDoc || !canvasRef.current) return;
+
+    if (renderTaskRef.current) {
+      try {
+        renderTaskRef.current.cancel();
+      } catch {}
+    }
 
     setPageRendering(true);
     try {
       const page = await pdfDoc.getPage(num);
       const canvas = canvasRef.current;
+      if (!canvas) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const viewport = page.getViewport({ scale: currentScale });
 
       canvas.width = Math.floor(viewport.width * dpr);
@@ -187,7 +196,9 @@ export function FilePreviewModal({
         canvas,
       };
 
-      await page.render(renderContext).promise;
+      const task = page.render(renderContext);
+      renderTaskRef.current = task;
+      await task.promise;
       ctx.restore();
     } catch (err: any) {
       if (err?.name !== 'RenderingCancelledException') {
@@ -259,12 +270,23 @@ export function FilePreviewModal({
     };
   }, [isOpen, isPDF, pageNum, numPages, onClose]);
 
-  if (!isOpen || !file) return null;
+  // Prevent background body scroll when open
+  useEffect(() => {
+    if (isOpen) {
+      const originalOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = originalOverflow;
+      };
+    }
+  }, [isOpen]);
 
-  return (
+  if (!isOpen || !file || typeof document === 'undefined') return null;
+
+  return createPortal(
     <div className="pdf-preview-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="pdf-preview-modal" onClick={(e) => e.stopPropagation()}>
-        {/* Full-Screen Top Navigation Bar with Back Button */}
+        {/* Full-Screen Top Navigation Bar with Sleek Professional Back Button */}
         <div className="pdf-preview-header">
           <div className="pdf-preview-left">
             <button
@@ -272,14 +294,14 @@ export function FilePreviewModal({
               className="preview-back-btn"
               onClick={onClose}
               aria-label="Back to library"
-              title="Back"
+              title="Back to library"
             >
-              <ArrowLeft size={19} />
+              <ArrowLeft size={16} />
               <span>Back</span>
             </button>
             <div className="pdf-preview-info">
               <span className="pdf-preview-badge">
-                <FileText size={13} />
+                <FileText size={11} />
                 {isPDF ? 'PDF' : isImage ? 'IMAGE' : isOfficeDoc ? 'OFFICE' : 'FILE'}
               </span>
               <div className="pdf-preview-titles">
@@ -299,10 +321,10 @@ export function FilePreviewModal({
                 disabled={pageNum <= 1 || pageRendering}
                 aria-label="Previous page"
               >
-                <ChevronLeft size={16} />
+                <ChevronLeft size={15} />
               </button>
               <span className="pdf-page-counter">
-                Page <b>{pageNum}</b> of {numPages}
+                <b>{pageNum}</b> / {numPages}
               </span>
               <button
                 type="button"
@@ -311,7 +333,7 @@ export function FilePreviewModal({
                 disabled={pageNum >= numPages || pageRendering}
                 aria-label="Next page"
               >
-                <ChevronRight size={16} />
+                <ChevronRight size={15} />
               </button>
             </div>
           )}
@@ -327,7 +349,7 @@ export function FilePreviewModal({
                   aria-label="Zoom out"
                   title="Zoom out"
                 >
-                  <ZoomOut size={15} />
+                  <ZoomOut size={14} />
                 </button>
                 <span className="zoom-level">{Math.round(scale * 100)}%</span>
                 <button
@@ -337,12 +359,12 @@ export function FilePreviewModal({
                   aria-label="Zoom in"
                   title="Zoom in"
                 >
-                  <ZoomIn size={15} />
+                  <ZoomIn size={14} />
                 </button>
               </div>
             )}
 
-            {/* ONLY this button triggers actual device download! */}
+            {/* Clear, isolated Download action */}
             <button
               type="button"
               className="button primary compact download-cta"
@@ -350,7 +372,7 @@ export function FilePreviewModal({
               disabled={downloading}
               aria-label="Download original file"
             >
-              <ArrowDownToLine size={14} />
+              <ArrowDownToLine size={13} />
               <span>{downloading ? 'Downloading…' : 'Download'}</span>
             </button>
           </div>
@@ -360,18 +382,17 @@ export function FilePreviewModal({
         <div className="pdf-preview-body">
           {loading && (
             <div className="pdf-preview-loading">
-              <Loader2 className="spinner" size={32} />
+              <Loader2 className="spinner" size={28} />
               <p>Opening document preview…</p>
-              <small>Rendering inside app without downloading</small>
             </div>
           )}
 
           {error && (
             <div className="pdf-preview-error">
-              <AlertCircle size={36} />
+              <AlertCircle size={32} />
               <p>{error}</p>
               <button type="button" className="button primary compact" onClick={onDownload}>
-                <ArrowDownToLine size={14} /> Download File Instead
+                <ArrowDownToLine size={13} /> Download File Instead
               </button>
             </div>
           )}
@@ -421,26 +442,27 @@ export function FilePreviewModal({
           <div className="pdf-preview-footer-mobile">
             <button
               type="button"
-              className="button compact secondary"
+              className="preview-footer-btn"
               onClick={() => setPageNum((p) => Math.max(1, p - 1))}
               disabled={pageNum <= 1 || pageRendering}
             >
-              <ChevronLeft size={15} /> Prev Page
+              <ChevronLeft size={14} /> Prev
             </button>
-            <span>
-              <b>{pageNum}</b> / {numPages}
+            <span className="pdf-mobile-counter">
+              Page <b>{pageNum}</b> of {numPages}
             </span>
             <button
               type="button"
-              className="button compact secondary"
+              className="preview-footer-btn"
               onClick={() => setPageNum((p) => Math.min(numPages, p + 1))}
               disabled={pageNum >= numPages || pageRendering}
             >
-              Next Page <ChevronRight size={15} />
+              Next <ChevronRight size={14} />
             </button>
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
