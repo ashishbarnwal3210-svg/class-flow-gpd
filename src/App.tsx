@@ -18,6 +18,8 @@ import { compressImageIfNeeded } from './lib/compress-file';
 import { getAndClearSharedData } from './lib/shared-store';
 import { ThemeToggle } from './components/ThemeToggle';
 import { CampusUsersDonutChart } from './components/admin/CampusUsersDonutChart';
+import { FilePreviewModal } from './components/FilePreviewModal';
+import { getPdfFirstPageThumbnail } from './lib/pdf-thumbnail';
 
 type Resource = {
   id: string; title: string; description: string | null; category: string; assignment_type: string | null;
@@ -324,20 +326,71 @@ function LibraryPage({user}:{user:Profile|null}) {
   </>;
 }
 function ResourceCard({resource:r,user}:{resource:Resource;user:Profile|null}) {
-  const [busy,setBusy]=useState(false);const [saved,setSaved]=useState(false);const [coverUrl,setCoverUrl]=useState<string|null>(null);const [isPinned,setIsPinned]=useState(Boolean(r.is_pinned));const queryClient=useQueryClient();
+  const [busy,setBusy]=useState(false);
+  const [saved,setSaved]=useState(false);
+  const [coverUrl,setCoverUrl]=useState<string|null>(null);
+  const [isPinned,setIsPinned]=useState(Boolean(r.is_pinned));
+  const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [previewTarget, setPreviewTarget] = useState<any>(null);
+  const queryClient=useQueryClient();
   const own=r.profiles?.classflow_id===user?.classflow_id;
   const canPin=user?.role==='admin'||user?.role==='subadmin';
   const canManage=own||user?.role==='admin'||Boolean(user?.permissions?.some(p=>['resources.manage','resources.edit'].includes(p)));
   const canDelete=own||user?.role==='admin'||Boolean(user?.permissions?.some(p=>['resources.manage','resources.delete'].includes(p)));
+  
   useEffect(()=>{setIsPinned(Boolean(r.is_pinned));},[r.is_pinned]);
   useEffect(()=>{if(!supabase||!user)return;void requireBackend().from('bookmarks').select('resource_id').eq('resource_id',r.id).eq('user_id',user.id).maybeSingle().then(({data})=>setSaved(Boolean(data)));},[r.id,user?.id]);
+  
   const isImageFile=(file:any)=>file?.mime_type?.toLowerCase().startsWith('image/')||/\.(png|jpe?g|gif|webp)$/i.test(file?.original_name||'');
-  const coverFile=r.resource_files?.find(isImageFile)||r.resource_files?.[0];
-  useEffect(()=>{let cancelled=false;if(!coverFile||!isImageFile(coverFile)||!supabase||!user){setCoverUrl(null);return;}void requireBackend().storage.from('classflow-resources').createSignedUrl(coverFile.storage_path,600).then(({data,error})=>{if(!cancelled)setCoverUrl(error?null:data?.signedUrl||null);}).catch(()=>{if(!cancelled)setCoverUrl(null);});return()=>{cancelled=true;};},[coverFile?.storage_path,user?.id]);
+  const isPdfFile=(file:any)=>file?.mime_type==='application/pdf'||file?.original_name?.toLowerCase().endsWith('.pdf');
+  const coverFile=r.resource_files?.find(isImageFile)||r.resource_files?.find(isPdfFile)||r.resource_files?.[0];
+  
+  useEffect(()=>{
+    let cancelled=false;
+    if(!coverFile||!supabase||!user){setCoverUrl(null);return;}
+    const isImg=isImageFile(coverFile);
+    const isPdf=isPdfFile(coverFile);
+    if(!isImg&&!isPdf){setCoverUrl(null);return;}
+
+    void requireBackend().storage.from('classflow-resources').createSignedUrl(coverFile.storage_path,600).then(async ({data,error})=>{
+      if(cancelled||error||!data?.signedUrl)return;
+      if(isImg){
+        setCoverUrl(data.signedUrl);
+      }else if(isPdf){
+        const thumb=await getPdfFirstPageThumbnail(data.signedUrl);
+        if(!cancelled&&thumb)setCoverUrl(thumb);
+      }
+    }).catch(()=>{if(!cancelled)setCoverUrl(null);});
+    return()=>{cancelled=true;};
+  },[coverFile?.storage_path,user?.id]);
+
   const iconFor=(f:string)=>{const ext=f.split('.').pop()?.toLowerCase();return ext==='zip'?<FileArchive size={17}/>:['png','jpg','jpeg','gif','webp'].includes(ext||'')?<FileImage size={17}/>:<FileText size={17}/>;};
   async function signedUrl(file:{original_name:string;storage_path:string},downloadFile:boolean){if(!supabase)return null;const {data,error}=await requireBackend().storage.from('classflow-resources').createSignedUrl(file.storage_path,60,downloadFile?{download:file.original_name}:{});if(error)throw error;return data.signedUrl;}
-  async function download(file:{original_name:string;storage_path:string}){setBusy(true);try{const url=await signedUrl(file,true);if(url){if(user)await requireBackend().from('resource_downloads').insert({resource_id:r.id,user_id:user.id});const a=document.createElement('a');a.href=url;a.download=file.original_name;a.rel='noreferrer';a.click();}}catch(e){toast(e instanceof Error?e.message:'Download could not be prepared.');}finally{setBusy(false);}}
-  async function preview(file:{original_name:string;storage_path:string}){const previewWindow=window.open('about:blank','_blank');if(previewWindow)previewWindow.opener=null;setBusy(true);try{const url=await signedUrl(file,false);if(url){if(previewWindow)previewWindow.location.href=url;else window.location.assign(url);}else previewWindow?.close();}catch(e){previewWindow?.close();toast(e instanceof Error?e.message:'Preview could not be prepared.');}finally{setBusy(false);}}
+  
+  async function download(file:{original_name:string;storage_path:string}){
+    setBusy(true);
+    try{
+      const url=await signedUrl(file,true);
+      if(url){
+        if(user)await requireBackend().from('resource_downloads').insert({resource_id:r.id,user_id:user.id});
+        const a=document.createElement('a');
+        a.href=url;
+        a.download=file.original_name;
+        a.rel='noreferrer';
+        a.click();
+      }
+    }catch(e){
+      toast(e instanceof Error?e.message:'Download could not be prepared.');
+    }finally{
+      setBusy(false);
+    }
+  }
+
+  function handlePreview(file:{original_name:string;storage_path:string;mime_type?:string;size_bytes?:number}){
+    setPreviewTarget(file);
+    setPreviewModalOpen(true);
+  }
+
   async function toggleBookmark(){if(!supabase||!user){toast('Sign in to save resources to your collection.');return;}const db=requireBackend();const response=saved?await db.from('bookmarks').delete().eq('resource_id',r.id).eq('user_id',user.id):await db.from('bookmarks').insert({resource_id:r.id,user_id:user.id});if(response.error){toast(response.error.message);return;}setSaved(!saved);await queryClient.invalidateQueries({queryKey:['dashboard-resources']});toast(saved?'Removed from saved resources.':'Saved to your collection.');}
   async function togglePin(){
     if(!supabase||!user||!canPin)return;
@@ -356,19 +409,94 @@ function ResourceCard({resource:r,user}:{resource:Resource;user:Profile|null}) {
     }
   }
   async function removeResource(){if(!supabase||!user||!canDelete||!window.confirm('Move this resource to the campus archive? You can ask an administrator to restore it.'))return;const {error}=await requireBackend().from('resources').update({deleted_at:new Date().toISOString()}).eq('id',r.id);if(error){toast(error.message);return;}await queryClient.invalidateQueries({queryKey:['resources']});toast('Resource archived.');}
-  const first=r.resource_files?.[0];const isImage=Boolean(coverFile&&isImageFile(coverFile));
+  const first=r.resource_files?.[0];
+  const isImage=Boolean(coverFile&&isImageFile(coverFile));
+  const isPdf=Boolean(coverFile&&isPdfFile(coverFile));
+
   return <motion.article layout initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="resource-card glass-panel">
     <div className="resource-cover">
       {isPinned&&<span className="resource-cover-pinned"><Pin size={11} fill="currentColor"/> Pinned</span>}
-      {coverUrl&&isImage?<button type="button" className="resource-cover-preview" aria-label={`Preview ${coverFile?.original_name}`} onClick={()=>coverFile&&void preview(coverFile)}><img src={coverUrl} alt={coverFile?.original_name||'Resource preview'} loading="lazy"/></button>:<div className={`resource-cover-placeholder ${isImage?'image-unavailable':''}`}><span className="cover-file-icon">{iconFor(coverFile?.original_name||'pdf')}</span><b>{isImage?'IMAGE PREVIEW':(coverFile?.mime_type?.split('/').pop()||'DOCUMENT').replace('vnd.','').replaceAll('.',' ').toUpperCase()}</b><small>{coverFile?.original_name||'No attached file'}</small></div>}
+      {coverUrl ? (
+        <button 
+          type="button" 
+          className="resource-cover-preview" 
+          aria-label={`Preview ${coverFile?.original_name}`} 
+          onClick={()=>coverFile&&handlePreview(coverFile)}
+        >
+          <img src={coverUrl} alt={coverFile?.original_name||'Resource preview'} loading="lazy"/>
+          {isPdf&&<span className="pdf-tag-indicator">PDF PREVIEW</span>}
+        </button>
+      ) : (
+        <div 
+          className={`resource-cover-placeholder ${isImage?'image-unavailable':''}`}
+          onClick={()=>coverFile&&handlePreview(coverFile)}
+          style={{cursor: coverFile ? 'pointer' : 'default'}}
+        >
+          <span className="cover-file-icon">{iconFor(coverFile?.original_name||'pdf')}</span>
+          <b>{isImage?'IMAGE PREVIEW':(coverFile?.mime_type?.split('/').pop()||'DOCUMENT').replace('vnd.','').replaceAll('.',' ').toUpperCase()}</b>
+          <small>{coverFile?.original_name||'No attached file'}</small>
+        </div>
+      )}
       <span className="resource-cover-category">{r.category}{r.assignment_type?` · ${r.assignment_type}`:''}</span>
       <button className={`resource-cover-bookmark ${saved?'saved':''}`} title={saved?'Remove bookmark':'Bookmark resource'} aria-label={saved?'Remove bookmark':'Bookmark resource'} onClick={()=>void toggleBookmark()}><Bookmark size={15} fill={saved?'currentColor':'none'}/></button>
       {(r.resource_files?.length||0)>1&&<span className="resource-cover-count">+{r.resource_files!.length-1} more</span>}
     </div>
-    <div className="resource-card-body"><h3>{r.title}</h3><p className="resource-description">{r.description||'A class resource shared with the campus community.'}</p><div className="resource-meta"><span>{r.profiles?.full_name||'Campus member'}</span><i/><span>{relativeTime(r.created_at)}</span></div>
-      <div className="resource-card-footer"><span className="file-count"><FileText size={13}/>{r.resource_files?.length??0} {r.resource_files?.length===1?'file':'files'}{r.page_count?` · ${r.page_count} pages`:''}</span><div className="resource-actions">{r.external_url&&<a href={r.external_url} target="_blank" rel="noreferrer" className="small-action" aria-label="Open cloud link" title="Open Google Drive / Cloud Link"><ExternalLink size={13}/>Drive</a>}{first&&<><button className="small-action" onClick={()=>void preview(first)} disabled={busy} aria-label="Preview resource"><Eye size={13}/>Preview</button><button className="small-action" onClick={()=>void download(first)} disabled={busy} aria-label="Download resource"><ArrowDownToLine size={13}/>{busy?'…':'Download'}</button></>}{canPin&&<button className={`small-action pin-action ${isPinned?'is-pinned':''}`} onClick={()=>void togglePin()} title={isPinned?'Unpin from front page':'Pin to campus front page'} aria-label={isPinned?'Unpin from home':'Pin to home'}>{isPinned?<PinOff size={13}/>:<Pin size={13}/>}{isPinned?'Pinned':'Pin'}</button>}{canManage&&<Link to={`/upload?edit=${r.id}`} className="small-action" aria-label="Edit resource"><Pencil size={14}/></Link>}{canDelete&&<button className="small-action danger-action" aria-label="Archive resource" onClick={()=>void removeResource()}><Trash2 size={13}/></button>}</div></div>
-      {r.resource_files?.length?<details className="attached-files"><summary>{r.resource_files.length} attached {r.resource_files.length===1?'file':'files'} <ChevronDown size={12}/></summary><div>{r.resource_files.map(f=><button key={f.id} onClick={()=>void download(f)}><span className="attached-file-icon">{iconFor(f.original_name)}</span><span>{f.original_name}</span><small>{prettySize(f.size_bytes)}</small><ArrowDownToLine size={13}/></button>)}</div></details>:null}
+    <div className="resource-card-body">
+      <h3>{r.title}</h3>
+      <p className="resource-description">{r.description||'A class resource shared with the campus community.'}</p>
+      <div className="resource-meta">
+        <span>{r.profiles?.full_name||'Campus member'}</span>
+        <i/>
+        <span>{relativeTime(r.created_at)}</span>
+      </div>
+      <div className="resource-card-footer">
+        <span className="file-count">
+          <FileText size={13}/>
+          {r.resource_files?.length??0} {r.resource_files?.length===1?'file':'files'}
+          {r.page_count?` · ${r.page_count} pages`:''}
+        </span>
+        <div className="resource-actions">
+          {r.external_url&&<a href={r.external_url} target="_blank" rel="noreferrer" className="small-action" aria-label="Open cloud link" title="Open Google Drive / Cloud Link"><ExternalLink size={13}/>Drive</a>}
+          {first&&<>
+            <button className="small-action" onClick={()=>handlePreview(first)} aria-label="Preview resource inside app"><Eye size={13}/>Preview</button>
+            <button className="small-action" onClick={()=>void download(first)} disabled={busy} aria-label="Download resource"><ArrowDownToLine size={13}/>{busy?'…':'Download'}</button>
+          </>}
+          {canPin&&<button className={`small-action pin-action ${isPinned?'is-pinned':''}`} onClick={()=>void togglePin()} title={isPinned?'Unpin from front page':'Pin to campus front page'} aria-label={isPinned?'Unpin from home':'Pin to home'}>{isPinned?<PinOff size={13}/>:<Pin size={13}/>}{isPinned?'Pinned':'Pin'}</button>}
+          {canManage&&<Link to={`/upload?edit=${r.id}`} className="small-action" aria-label="Edit resource"><Pencil size={14}/></Link>}
+          {canDelete&&<button className="small-action danger-action" aria-label="Archive resource" onClick={()=>void removeResource()}><Trash2 size={13}/></button>}
+        </div>
+      </div>
+      {r.resource_files?.length ? (
+        <details className="attached-files">
+          <summary>{r.resource_files.length} attached {r.resource_files.length===1?'file':'files'} <ChevronDown size={12}/></summary>
+          <div>
+            {r.resource_files.map(f=>(
+              <div key={f.id} style={{display:'flex',alignItems:'center',gap:'4px'}}>
+                <button type="button" style={{flex:1}} onClick={()=>handlePreview(f)} title="Preview file inside app">
+                  <span className="attached-file-icon">{iconFor(f.original_name)}</span>
+                  <span>{f.original_name}</span>
+                  <small>{prettySize(f.size_bytes)}</small>
+                  <Eye size={13}/>
+                </button>
+                <button type="button" className="icon-button tiny" onClick={()=>void download(f)} title="Download file to device">
+                  <ArrowDownToLine size={13}/>
+                </button>
+              </div>
+            ))}
+          </div>
+        </details>
+      ) : null}
     </div>
+
+    {/* In-app Document & PDF Preview Modal (Zero auto-download) */}
+    <FilePreviewModal
+      isOpen={previewModalOpen}
+      onClose={()=>setPreviewModalOpen(false)}
+      file={previewTarget}
+      resourceTitle={r.title}
+      onDownload={()=>previewTarget&&void download(previewTarget)}
+      downloading={busy}
+    />
   </motion.article>;
 }
 function CopilotPage({user}:{user:Profile|null}) {
