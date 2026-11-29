@@ -1,4 +1,4 @@
-const CACHE_NAME = 'classflow-cache-v11';
+const CACHE_NAME = 'classflow-cache-v12';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
@@ -38,11 +38,22 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
   // Handle native Web Share Target (files/links shared from phone files/WhatsApp to ClassFlow)
-  if (event.request.method === 'POST' && url.pathname === '/share-target') {
+  if (event.request.method === 'POST' && (url.pathname === '/share-target' || url.pathname === '/share-target/')) {
     event.respondWith((async () => {
       try {
         const formData = await event.request.formData();
-        const files = formData.getAll('shared_files');
+        let files = formData.getAll('shared_files');
+        if (!files || files.length === 0) {
+          files = formData.getAll('files');
+        }
+        if (!files || files.length === 0) {
+          files = [];
+          for (const [, value] of formData.entries()) {
+            if (value instanceof File || (value && typeof value === 'object' && 'name' in value)) {
+              files.push(value);
+            }
+          }
+        }
         const title = formData.get('title') || '';
         const text = formData.get('text') || '';
         const link = formData.get('url') || '';
@@ -68,7 +79,7 @@ self.addEventListener('fetch', (event) => {
       } catch (err) {
         console.error('Share target capture error:', err);
       }
-      return Response.redirect('/upload?shared=1', 303);
+      return Response.redirect(new URL('/upload?shared=1', self.location.origin).href, 303);
     })());
     return;
   }
