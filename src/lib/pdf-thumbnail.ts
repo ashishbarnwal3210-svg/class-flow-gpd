@@ -28,6 +28,10 @@ export async function getPdfFirstPageThumbnail(signedUrl: string): Promise<strin
 
     await page.render({ canvasContext: ctx, viewport, canvas }).promise;
     const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+    try {
+      doc.cleanup();
+      doc.destroy();
+    } catch {}
     thumbnailCache.set(signedUrl, dataUrl);
     return dataUrl;
   } catch {

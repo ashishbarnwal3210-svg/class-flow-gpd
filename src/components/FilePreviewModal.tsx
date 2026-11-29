@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import { 
-  X, ArrowDownToLine, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, 
+  ArrowLeft, ArrowDownToLine, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, 
   FileText, AlertCircle, Loader2 
 } from 'lucide-react';
 import { requireBackend, supabase } from '../lib/supabase';
@@ -41,7 +41,7 @@ export function FilePreviewModal({
   const [pdfDoc, setPdfDoc] = useState<any>(null);
   const [pageNum, setPageNum] = useState(1);
   const [numPages, setNumPages] = useState(0);
-  const [scale, setScale] = useState(1.1);
+  const [scale, setScale] = useState(1.15);
   const [pageRendering, setPageRendering] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -143,9 +143,8 @@ export function FilePreviewModal({
           setLoading(false);
         }
       },
-      (err) => {
+      () => {
         if (!isCancelled) {
-          console.error('PDF.js parse error:', err);
           setError('Could not render PDF pages directly. You can still download the complete file.');
           setLoading(false);
         }
@@ -231,9 +230,16 @@ export function FilePreviewModal({
     };
   }, [fileUrl, isText]);
 
-  // Keyboard navigation & Escape listener
+  // Hardware / Android Back Button gesture listener & Escape key
   useEffect(() => {
     if (!isOpen) return;
+
+    // Push state so Android back gesture closes modal instead of exiting website
+    window.history.pushState({ classflowPreviewOpen: true }, '');
+
+    const handlePopState = () => {
+      onClose();
+    };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -245,8 +251,12 @@ export function FilePreviewModal({
       }
     };
 
+    window.addEventListener('popstate', handlePopState);
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isOpen, isPDF, pageNum, numPages, onClose]);
 
   if (!isOpen || !file) return null;
@@ -254,16 +264,28 @@ export function FilePreviewModal({
   return (
     <div className="pdf-preview-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="pdf-preview-modal" onClick={(e) => e.stopPropagation()}>
-        {/* Top Navigation Bar */}
+        {/* Full-Screen Top Navigation Bar with Back Button */}
         <div className="pdf-preview-header">
-          <div className="pdf-preview-info">
-            <span className="pdf-preview-badge">
-              <FileText size={14} />
-              {isPDF ? 'PDF DOCUMENT' : isImage ? 'IMAGE' : isOfficeDoc ? 'OFFICE DOC' : 'FILE'}
-            </span>
-            <div className="pdf-preview-titles">
-              <h3 title={file.original_name}>{file.original_name}</h3>
-              {resourceTitle && <p>{resourceTitle}</p>}
+          <div className="pdf-preview-left">
+            <button
+              type="button"
+              className="preview-back-btn"
+              onClick={onClose}
+              aria-label="Back to library"
+              title="Back"
+            >
+              <ArrowLeft size={19} />
+              <span>Back</span>
+            </button>
+            <div className="pdf-preview-info">
+              <span className="pdf-preview-badge">
+                <FileText size={13} />
+                {isPDF ? 'PDF' : isImage ? 'IMAGE' : isOfficeDoc ? 'OFFICE' : 'FILE'}
+              </span>
+              <div className="pdf-preview-titles">
+                <h3 title={file.original_name}>{file.original_name}</h3>
+                {resourceTitle && <p>{resourceTitle}</p>}
+              </div>
             </div>
           </div>
 
@@ -271,6 +293,7 @@ export function FilePreviewModal({
           {isPDF && numPages > 0 && (
             <div className="pdf-preview-pagination">
               <button
+                type="button"
                 className="icon-button tiny"
                 onClick={() => setPageNum((p) => Math.max(1, p - 1))}
                 disabled={pageNum <= 1 || pageRendering}
@@ -282,6 +305,7 @@ export function FilePreviewModal({
                 Page <b>{pageNum}</b> of {numPages}
               </span>
               <button
+                type="button"
                 className="icon-button tiny"
                 onClick={() => setPageNum((p) => Math.min(numPages, p + 1))}
                 disabled={pageNum >= numPages || pageRendering}
@@ -297,6 +321,7 @@ export function FilePreviewModal({
             {(isPDF || isImage) && (
               <div className="pdf-zoom-group">
                 <button
+                  type="button"
                   className="icon-button tiny"
                   onClick={() => setScale((s) => Math.max(0.6, Number((s - 0.2).toFixed(1))))}
                   aria-label="Zoom out"
@@ -306,6 +331,7 @@ export function FilePreviewModal({
                 </button>
                 <span className="zoom-level">{Math.round(scale * 100)}%</span>
                 <button
+                  type="button"
                   className="icon-button tiny"
                   onClick={() => setScale((s) => Math.min(2.5, Number((s + 0.2).toFixed(1))))}
                   aria-label="Zoom in"
@@ -318,6 +344,7 @@ export function FilePreviewModal({
 
             {/* ONLY this button triggers actual device download! */}
             <button
+              type="button"
               className="button primary compact download-cta"
               onClick={onDownload}
               disabled={downloading}
@@ -325,14 +352,6 @@ export function FilePreviewModal({
             >
               <ArrowDownToLine size={14} />
               <span>{downloading ? 'Downloading…' : 'Download'}</span>
-            </button>
-
-            <button
-              className="icon-button tiny close-btn"
-              onClick={onClose}
-              aria-label="Close preview"
-            >
-              <X size={17} />
             </button>
           </div>
         </div>
@@ -351,7 +370,7 @@ export function FilePreviewModal({
             <div className="pdf-preview-error">
               <AlertCircle size={36} />
               <p>{error}</p>
-              <button className="button primary compact" onClick={onDownload}>
+              <button type="button" className="button primary compact" onClick={onDownload}>
                 <ArrowDownToLine size={14} /> Download File Instead
               </button>
             </div>
@@ -401,6 +420,7 @@ export function FilePreviewModal({
         {isPDF && numPages > 1 && (
           <div className="pdf-preview-footer-mobile">
             <button
+              type="button"
               className="button compact secondary"
               onClick={() => setPageNum((p) => Math.max(1, p - 1))}
               disabled={pageNum <= 1 || pageRendering}
@@ -411,6 +431,7 @@ export function FilePreviewModal({
               <b>{pageNum}</b> / {numPages}
             </span>
             <button
+              type="button"
               className="button compact secondary"
               onClick={() => setPageNum((p) => Math.min(numPages, p + 1))}
               disabled={pageNum >= numPages || pageRendering}

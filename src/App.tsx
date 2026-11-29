@@ -413,7 +413,7 @@ function ResourceCard({resource:r,user}:{resource:Resource;user:Profile|null}) {
   const isImage=Boolean(coverFile&&isImageFile(coverFile));
   const isPdf=Boolean(coverFile&&isPdfFile(coverFile));
 
-  return <motion.article layout initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="resource-card glass-panel">
+  return <motion.article initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="resource-card glass-panel">
     <div className="resource-cover">
       {isPinned&&<span className="resource-cover-pinned"><Pin size={11} fill="currentColor"/> Pinned</span>}
       {coverUrl ? (
@@ -424,7 +424,7 @@ function ResourceCard({resource:r,user}:{resource:Resource;user:Profile|null}) {
           onClick={()=>coverFile&&handlePreview(coverFile)}
         >
           <img src={coverUrl} alt={coverFile?.original_name||'Resource preview'} loading="lazy"/>
-          {isPdf&&<span className="pdf-tag-indicator">PDF PREVIEW</span>}
+          {isPdf&&<span className="pdf-tag-indicator">PDF</span>}
         </button>
       ) : (
         <div 
@@ -433,7 +433,7 @@ function ResourceCard({resource:r,user}:{resource:Resource;user:Profile|null}) {
           style={{cursor: coverFile ? 'pointer' : 'default'}}
         >
           <span className="cover-file-icon">{iconFor(coverFile?.original_name||'pdf')}</span>
-          <b>{isImage?'IMAGE PREVIEW':(coverFile?.mime_type?.split('/').pop()||'DOCUMENT').replace('vnd.','').replaceAll('.',' ').toUpperCase()}</b>
+          <b>{isImage?'IMAGE PREVIEW':isPdf?'PDF DOCUMENT':(coverFile?.mime_type?.split('/').pop()||'DOCUMENT').replace('vnd.','').replaceAll('.',' ').toUpperCase()}</b>
           <small>{coverFile?.original_name||'No attached file'}</small>
         </div>
       )}
