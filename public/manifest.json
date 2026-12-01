@@ -1,7 +1,7 @@
 {
-  "name": "ClassFlow",
-  "short_name": "ClassFlow",
-  "description": "Campus academic hub for class notes, assignments, study materials and campus connections.",
+  "name": "ClassFlow GPD",
+  "short_name": "ClassFlow GPD",
+  "description": "ClassFlow GPD campus portal for class notes, assignments, study materials and campus connections.",
   "start_url": "/",
   "id": "/",
   "scope": "/",

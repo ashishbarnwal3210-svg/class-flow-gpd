@@ -64,9 +64,15 @@ function App() {
       : Boolean((window.navigator as any)?.standalone);
     setIsStandalone(Boolean(isStandaloneMode));
 
+    if ((window as any).__deferredPrompt) {
+      setDeferredPrompt((window as any).__deferredPrompt);
+      setShowInstallBanner(true);
+    }
+
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e);
+      (window as any).__deferredPrompt = e;
       setShowInstallBanner(true);
     };
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
@@ -74,6 +80,7 @@ function App() {
     const handleAppInstalled = () => {
       setIsStandalone(true);
       setDeferredPrompt(null);
+      (window as any).__deferredPrompt = null;
       setShowInstallBanner(false);
     };
     window.addEventListener('appinstalled', handleAppInstalled);
@@ -85,13 +92,19 @@ function App() {
   }, []);
 
   const handleInstallApp = async () => {
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const choice = await deferredPrompt.userChoice;
-      if (choice?.outcome === 'accepted') {
-        setIsStandalone(true);
-        setDeferredPrompt(null);
-        setShowInstallBanner(false);
+    const promptEvent = deferredPrompt || (window as any).__deferredPrompt;
+    if (promptEvent && typeof promptEvent.prompt === 'function') {
+      try {
+        promptEvent.prompt();
+        const choice = await promptEvent.userChoice;
+        if (choice?.outcome === 'accepted') {
+          setIsStandalone(true);
+          setDeferredPrompt(null);
+          (window as any).__deferredPrompt = null;
+          setShowInstallBanner(false);
+        }
+      } catch {
+        setShowInstallModal(true);
       }
     } else {
       setShowInstallModal(true);
@@ -212,10 +225,10 @@ function App() {
         <div className="profile-post-backdrop" onClick={() => setShowInstallModal(false)}>
           <div className="install-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="install-dialog-head">
-              <img src="/classflow-mark.webp" alt="ClassFlow" className="install-dialog-icon"/>
+              <img src="/classflow-mark.webp" alt="ClassFlow GPD" className="install-dialog-icon"/>
               <div>
-                <h3>Install ClassFlow App</h3>
-                <p>Run ClassFlow directly from your phone's home screen.</p>
+                <h3>Install ClassFlow GPD</h3>
+                <p>Run ClassFlow GPD directly from your phone's home screen.</p>
               </div>
               <button className="icon-button tiny" onClick={() => setShowInstallModal(false)}><X size={15}/></button>
             </div>
@@ -223,22 +236,22 @@ function App() {
               <div className="install-step">
                 <span className="step-num">1</span>
                 <div>
-                  <b>Android (Chrome):</b>
-                  <p>Tap the 3 dots <b>(⋮)</b> in the top right corner of Chrome, then select <b>"Install app"</b> or <b>"Add to Home screen"</b>.</p>
+                  <b>Android (Google Chrome):</b>
+                  <p>Open this site in <b>Chrome</b>. Tap the 3 dots <b>(⋮)</b> in the top right &rarr; tap <b>"Install app"</b> or <b>"Add to Home screen"</b>.</p>
                 </div>
               </div>
               <div className="install-step">
                 <span className="step-num">2</span>
                 <div>
-                  <b>iPhone (Safari):</b>
-                  <p>Tap the <b>Share</b> button at the bottom, then choose <b>"Add to Home Screen"</b>.</p>
+                  <b>iPhone (Apple Safari):</b>
+                  <p>Open in <b>Safari</b> &rarr; tap the <b>Share (⬆️)</b> icon at the bottom &rarr; tap <b>"Add to Home Screen"</b>.</p>
                 </div>
               </div>
               <div className="install-step">
                 <span className="step-num">3</span>
                 <div>
-                  <b>Live Auto-Updates:</b>
-                  <p>Any updates or new notes added to ClassFlow appear instantly — no manual APK updating needed!</p>
+                  <b>WhatsApp / In-App Browser Note:</b>
+                  <p>In-app browsers block direct install. Tap <b>(⋮)</b> &rarr; <b>"Open in Chrome"</b> to enable 1-tap direct installation!</p>
                 </div>
               </div>
             </div>
@@ -269,7 +282,7 @@ function Welcome({user}:{user:Profile|null}) { const navigate=useNavigate(); ret
     <div className="hero-art" aria-label="ClassFlow study space illustration">
       <div className="art-glow"/><div className="art-window">
         <div className="art-window-top"><span className="art-brand">ClassFlow</span><span className="art-user">Your campus <span className="art-avatar">A</span></span></div>
-        <div className="broadcast-card"><div className="card-kicker"><Megaphone size={12}/> CAMPUS BROADCAST</div><div className="broadcast-row"><span className="priority-mark">!</span><div><b>Welcome to your academic hub</b><small>Stay close to everything happening on campus</small></div></div><div className="broadcast-row muted"><span className="blue-mark"><CalendarDays size={13}/></span><div><b>New semester, fresh possibilities</b><small>Posted by your campus community</small></div></div></div>
+        <div className="broadcast-card"><div className="card-kicker"><Megaphone size={12}/> CAMPUS BROADCAST</div><div className="broadcast-row"><span className="priority-mark">!</span><div><b>Welcome to ClassFlow GPD</b><small>Stay close to everything happening on campus</small></div></div><div className="broadcast-row muted"><span className="blue-mark"><CalendarDays size={13}/></span><div><b>New semester, fresh possibilities</b><small>Posted by your campus community</small></div></div></div>
         <div className="art-section-head">YOUR RECENT RESOURCES <span>View all <ArrowRight size={11}/></span></div><div className="art-files"><div className="art-file"><FileText size={17}/><b>Course notes</b><small>Shared with your class</small></div><div className="art-file"><BookMarked size={17}/><b>Study guides</b><small>Made for your semester</small></div><div className="art-file"><CalendarDays size={17}/><b>Class schedule</b><small>Always within reach</small></div></div>
         <div className="art-bottom"><span className="art-tab active"><Home size={15}/></span><span className="art-tab"><Library size={15}/></span><span className="art-tab"><MessageCircle size={15}/></span><span className="art-tab"><UserRound size={15}/></span></div>
       </div><span className="floating-chip chip-resource"><span><FileText size={15}/></span> Notes, shared simply</span><span className="floating-chip chip-connection"><span><Users size={14}/></span> Your people, close by</span><span className="art-sparkle"><Sparkles size={17}/></span>
@@ -293,7 +306,7 @@ function Dashboard({user}:{user:Profile|null}) {
     if(re)throw re;
     return recent??[];
   }});
-  return <><PageHeading eyebrow="YOUR ACADEMIC HUB" title={user?`Good to see you, ${user.full_name.split(' ')[0]}.`:'Your campus, in one place.'} description="A quieter space for the things that help you move forward." action={<button className="button button-secondary compact" onClick={()=>toast('Campus notifications are not configured in this deployment yet.')}><Bell size={15}/> Notifications</button>}/>
+  return <><PageHeading eyebrow="CLASSFLOW GPD" title={user?`Good to see you, ${user.full_name.split(' ')[0]}.`:'Your campus, in one place.'} description="A quieter space for the things that help you move forward." action={<button className="button button-secondary compact" onClick={()=>toast('Campus notifications are not configured in this deployment yet.')}><Bell size={15}/> Notifications</button>}/>
     <div className="dashboard-grid">
       <section className="dashboard-main-col">
         <div className="section-title-row"><div><div className="eyebrow">STAY IN THE LOOP</div><h2>Campus broadcast</h2></div><span className="muted-hint">Latest campus updates</span></div>
@@ -985,7 +998,7 @@ function AuthPage({onSuccess}:{onSuccess:()=>void}) { const params=new URLSearch
     }finally{setBusy(false);}
   }
   const input=(key:keyof typeof form,label:string,type='text',placeholder='')=><label className="field"><span>{label}</span><input type={type==='password'&&!showPassword?'password':type==='password'?'text':type} value={form[key]} onChange={e=>set(key,e.target.value)} placeholder={placeholder} autoComplete={key==='password'?(mode==='signup'?'new-password':'current-password'):key==='username'?'username':'name'}/></label>;
-  return <div className="auth-layout"><div className="auth-visual"><Link to="/" className="brand"><img className="brand-glyph" src="/classflow-mark.webp" alt=""/><span>ClassFlow</span></Link><div className="auth-visual-copy"><div className="eyebrow">YOUR CAMPUS, IN FLOW</div><h1>Learning feels<br/><em>lighter together.</em></h1><p>Keep class resources, campus connections and everyday learning in one calm place.</p><div className="auth-visual-card glass-panel"><span><BookOpen size={17}/></span><div><b>Your academic hub</b><small>Notes, assignments & campus life — in one place.</small></div><ArrowRight size={15}/></div></div><span className="auth-visual-foot">A little more room to learn.</span></div><div className="auth-form-wrap"><Link to="/" className="back-link"><ArrowLeft size={15}/> Back to ClassFlow</Link><div className="auth-form-card"><div className="auth-form-heading"><span className="eyebrow">{mode==='signup'?'WELCOME TO YOUR CAMPUS':'YOUR CAMPUS IS HERE'}</span><h2>{mode==='signup'?'Create your account':'Welcome back'}</h2><p>{mode==='signup'?'Create your account with just your name, username and password.':'Sign in with your ClassFlow ID and password.'}</p></div>
+  return <div className="auth-layout"><div className="auth-visual"><Link to="/" className="brand"><img className="brand-glyph" src="/classflow-mark.webp" alt=""/><span>ClassFlow</span></Link><div className="auth-visual-copy"><div className="eyebrow">YOUR CAMPUS, IN FLOW</div><h1>Learning feels<br/><em>lighter together.</em></h1><p>Keep class resources, campus connections and everyday learning in one calm place.</p><div className="auth-visual-card glass-panel"><span><BookOpen size={17}/></span><div><b>ClassFlow GPD</b><small>Notes, assignments & campus life — in one place.</small></div><ArrowRight size={15}/></div></div><span className="auth-visual-foot">A little more room to learn.</span></div><div className="auth-form-wrap"><Link to="/" className="back-link"><ArrowLeft size={15}/> Back to ClassFlow</Link><div className="auth-form-card"><div className="auth-form-heading"><span className="eyebrow">{mode==='signup'?'WELCOME TO YOUR CAMPUS':'YOUR CAMPUS IS HERE'}</span><h2>{mode==='signup'?'Create your account':'Welcome back'}</h2><p>{mode==='signup'?'Create your account with just your name, username and password.':'Sign in with your ClassFlow ID and password.'}</p></div>
       {!backendConfigured&&<div className="auth-warning"><AlertCircle size={16}/><span>Authentication is not configured yet. Add your Supabase project settings to activate accounts.</span></div>}
       <form onSubmit={submit} className="auth-form"><div className="auth-fields">{mode==='signup'&&<>{input('full_name','Name','text','Your name')}{input('username','Username','text','Choose a username')}</>}{mode==='login'&&input('username','ID or username','text','Your ClassFlow username or ID')}<label className="field password-field"><span>Password</span><div><input type={showPassword?'text':'password'} value={form.password} onChange={e=>set('password',e.target.value)} placeholder={mode==='signup'?'At least 6 characters':'Your password'} autoComplete={mode==='signup'?'new-password':'current-password'}/><button type="button" onClick={()=>setShowPassword(!showPassword)} aria-label={showPassword?'Hide password':'Show password'}>{showPassword?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label></div>
         {mode==='login'&&<div className="forgot-row">Forgot your password? Contact your ClassFlow admin for help.</div>}
