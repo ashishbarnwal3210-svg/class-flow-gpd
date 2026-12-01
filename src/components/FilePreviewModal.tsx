@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import * as pdfjsLib from 'pdfjs-dist';
 import { 
-  ArrowLeft, ArrowDownToLine, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, 
+  ArrowLeft, ArrowDownToLine, ZoomIn, ZoomOut, 
   AlertCircle, Loader2 
 } from 'lucide-react';
-import { requireBackend, supabase } from '../lib/supabase';
+import { supabase } from '../lib/supabase';
+import { getCachedSignedUrl } from '../lib/storage-cache';
 
 // Configure PDF.js worker
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
 }
 
@@ -24,6 +25,183 @@ interface FilePreviewModalProps {
   resourceTitle?: string;
   onDownload: () => void;
   downloading?: boolean;
+  initialCoverUrl?: string | null;
+}
+
+interface PdfPageViewProps {
+  pdfDoc: any;
+  pageNumber: number;
+  zoomMultiplier: number;
+  containerWidth: number;
+  initialCoverUrl?: string | null;
+  onVisible?: (pageNumber: number) => void;
+}
+
+function PdfPageView({
+  pdfDoc,
+  pageNumber,
+  zoomMultiplier,
+  containerWidth,
+  initialCoverUrl,
+  onVisible,
+}: PdfPageViewProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const renderTaskRef = useRef<any>(null);
+  const [rendered, setRendered] = useState(false);
+  const [isVisible, setIsVisible] = useState(pageNumber === 1);
+  const [aspectRatio, setAspectRatio] = useState(1.414); // Standard A4 ratio default
+
+  // Lazy render observer: start rendering when within 600px of viewport
+  useEffect(() => {
+    if (pageNumber === 1) {
+      setIsVisible(true);
+      return;
+    }
+    const el = containerRef.current;
+    if (!el) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry.isIntersecting) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '600px 0px 600px 0px', threshold: 0.01 }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [pageNumber]);
+
+  // Active page tracking observer (updates WhatsApp-style floating page pill)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry.isIntersecting) {
+          onVisible?.(pageNumber);
+        }
+      },
+      { threshold: 0.35 }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [pageNumber, onVisible]);
+
+  // Render canvas once visible and document is ready
+  useEffect(() => {
+    if (!isVisible || !pdfDoc || !canvasRef.current) return;
+
+    let isCancelled = false;
+
+    async function doRender() {
+      if (renderTaskRef.current) {
+        try { renderTaskRef.current.cancel(); } catch {}
+      }
+
+      try {
+        const page = await pdfDoc.getPage(pageNumber);
+        if (isCancelled || !canvasRef.current) return;
+
+        const unscaledViewport = page.getViewport({ scale: 1.0 });
+        const ratio = unscaledViewport.height / unscaledViewport.width;
+        setAspectRatio(ratio);
+
+        const availableWidth = Math.max(containerWidth - 16, 260);
+        const fitScale = (availableWidth / unscaledViewport.width) * zoomMultiplier;
+        const viewport = page.getViewport({ scale: fitScale });
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.0);
+        const canvas = canvasRef.current;
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) return;
+
+        canvas.width = Math.floor(viewport.width * dpr);
+        canvas.height = Math.floor(viewport.height * dpr);
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        const renderContext = {
+          canvasContext: ctx,
+          viewport,
+          canvas,
+        };
+
+        const task = page.render(renderContext);
+        renderTaskRef.current = task;
+        await task.promise;
+        ctx.restore();
+
+        if (!isCancelled) {
+          setRendered(true);
+        }
+      } catch (err: any) {
+        if (err?.name !== 'RenderingCancelledException') {
+          console.error(`Page ${pageNumber} render error:`, err);
+        }
+      }
+    }
+
+    void doRender();
+
+    return () => {
+      isCancelled = true;
+      if (renderTaskRef.current) {
+        try { renderTaskRef.current.cancel(); } catch {}
+      }
+    };
+  }, [isVisible, pdfDoc, pageNumber, zoomMultiplier, containerWidth]);
+
+  const targetWidth = Math.max(containerWidth - 16, 260) * zoomMultiplier;
+  const estimatedHeight = targetWidth * aspectRatio;
+
+  return (
+    <div
+      ref={containerRef}
+      className="pdf-page-item"
+      data-page-num={pageNumber}
+      style={{
+        minHeight: rendered ? undefined : `${estimatedHeight}px`,
+        width: `${targetWidth}px`,
+      }}
+    >
+      <canvas
+        ref={canvasRef}
+        className="pdf-page-canvas"
+        style={{ display: rendered ? 'block' : 'none' }}
+      />
+      {!rendered && pageNumber === 1 && initialCoverUrl && (
+        <img
+          src={initialCoverUrl}
+          alt={`Page ${pageNumber}`}
+          className="pdf-page-preview-thumb"
+          style={{ width: `${targetWidth}px`, height: `${estimatedHeight}px` }}
+        />
+      )}
+      {!rendered && (!initialCoverUrl || pageNumber > 1) && (
+        <div
+          className="pdf-page-placeholder"
+          style={{ width: `${targetWidth}px`, height: `${estimatedHeight}px` }}
+        >
+          <span className="page-placeholder-badge">Page {pageNumber}</span>
+          <Loader2 className="spinner tiny" size={16} />
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function FilePreviewModal({
@@ -32,7 +210,8 @@ export function FilePreviewModal({
   file,
   resourceTitle,
   onDownload,
-  downloading
+  downloading,
+  initialCoverUrl
 }: FilePreviewModalProps) {
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -40,20 +219,14 @@ export function FilePreviewModal({
 
   // PDF specific state
   const [pdfDoc, setPdfDoc] = useState<any>(null);
-  const [pageNum, setPageNum] = useState(1);
+  const [activePage, setActivePage] = useState(1);
   const [numPages, setNumPages] = useState(0);
   
-  // zoomMultiplier: 1 = exact responsive fit-to-width (100% of screen width)
+  // zoomMultiplier: 1 = exact responsive fit-to-width
   const [zoomMultiplier, setZoomMultiplier] = useState(1);
-  const [pageRendering, setPageRendering] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const renderTaskRef = useRef<any>(null);
-
-  // Swipe gesture tracking
-  const touchStartX = useRef<number | null>(null);
-  const touchStartY = useRef<number | null>(null);
+  const [containerWidth, setContainerWidth] = useState(360);
 
   // Text specific state
   const [textContent, setTextContent] = useState<string | null>(null);
@@ -89,26 +262,45 @@ export function FilePreviewModal({
     )
   );
 
-  // Reset zoom on document change and scroll to top on page change
+  // Track container width for responsive fit
+  useEffect(() => {
+    if (!isOpen) return;
+    const measure = () => {
+      if (containerRef.current) {
+        setContainerWidth(containerRef.current.clientWidth || window.innerWidth);
+      } else {
+        setContainerWidth(window.innerWidth);
+      }
+    };
+    measure();
+
+    const resizeObserver = new ResizeObserver(() => {
+      measure();
+    });
+    if (containerRef.current) {
+      resizeObserver.observe(containerRef.current);
+    }
+    window.addEventListener('resize', measure);
+    return () => {
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [isOpen]);
+
+  // Reset zoom on document change
   useEffect(() => {
     setZoomMultiplier(1);
-    setPageNum(1);
+    setActivePage(1);
   }, [file?.storage_path]);
 
-  useEffect(() => {
-    if (containerRef.current) {
-      containerRef.current.scrollTo({ top: 0 });
-    }
-  }, [pageNum]);
-
-  // Fetch signed URL when opened
+  // Fetch signed URL fast using cache
   useEffect(() => {
     if (!isOpen || !file || !supabase) {
       setFileUrl(null);
       setPdfDoc(null);
       setTextContent(null);
       setError(null);
-      setPageNum(1);
+      setActivePage(1);
       setZoomMultiplier(1);
       return;
     }
@@ -119,15 +311,11 @@ export function FilePreviewModal({
 
     async function loadUrl() {
       try {
-        const { data, error: urlError } = await requireBackend().storage
-          .from('classflow-resources')
-          .createSignedUrl(file!.storage_path, 3600);
-
-        if (urlError) throw urlError;
-        if (!data?.signedUrl) throw new Error('Could not generate preview link.');
+        const url = await getCachedSignedUrl(file!.storage_path);
+        if (!url) throw new Error('Could not generate preview link.');
 
         if (!isCancelled) {
-          setFileUrl(data.signedUrl);
+          setFileUrl(url);
         }
       } catch (err: any) {
         if (!isCancelled) {
@@ -144,12 +332,15 @@ export function FilePreviewModal({
     };
   }, [isOpen, file?.storage_path]);
 
-  // Load PDF document fast once URL is ready
+  // Fast PDF initialization
   useEffect(() => {
     if (!fileUrl || !isPDF) return;
 
     let isCancelled = false;
-    setLoading(true);
+    // Don't show full loading spinner if we have initialCoverUrl for instant page 1 display
+    if (!initialCoverUrl) {
+      setLoading(true);
+    }
 
     const loadingTask = pdfjsLib.getDocument({
       url: fileUrl,
@@ -162,7 +353,7 @@ export function FilePreviewModal({
         if (!isCancelled) {
           setPdfDoc(doc);
           setNumPages(doc.numPages);
-          setPageNum(1);
+          setActivePage(1);
           setLoading(false);
         }
       },
@@ -180,97 +371,7 @@ export function FilePreviewModal({
         loadingTask.destroy();
       } catch {}
     };
-  }, [fileUrl, isPDF]);
-
-  // RESPONSIVE FIT-TO-WIDTH CALCULATION AND RENDER
-  const renderPage = useCallback(async (num: number, zoom: number) => {
-    if (!pdfDoc || !canvasRef.current) return;
-
-    // Cancel any active rendering task
-    if (renderTaskRef.current) {
-      try {
-        renderTaskRef.current.cancel();
-      } catch {}
-    }
-
-    setPageRendering(true);
-    try {
-      const page = await pdfDoc.getPage(num);
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      // 1. Measure container available width
-      const containerEl = containerRef.current;
-      const containerWidth = containerEl ? containerEl.clientWidth : window.innerWidth;
-      
-      // Calculate available width with comfortable side padding (16px total)
-      const availableWidth = Math.max(containerWidth - 16, 260);
-
-      // 2. Get unscaled PDF page dimensions
-      const unscaledViewport = page.getViewport({ scale: 1.0 });
-
-      // 3. Perfect Responsive Fit-to-Width Scale:
-      // When zoom === 1, the page width matches available width EXACTLY — 0 cut-offs!
-      const fitScale = (availableWidth / unscaledViewport.width) * zoom;
-      const viewport = page.getViewport({ scale: fitScale });
-
-      // 4. Sharp High-DPI scaling (up to 2x for Retina clarity)
-      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-
-      canvas.width = Math.floor(viewport.width * dpr);
-      canvas.height = Math.floor(viewport.height * dpr);
-      canvas.style.width = `${Math.floor(viewport.width)}px`;
-      canvas.style.height = `${Math.floor(viewport.height)}px`;
-
-      ctx.save();
-      ctx.scale(dpr, dpr);
-
-      const renderContext: any = {
-        canvasContext: ctx,
-        viewport,
-        canvas,
-      };
-
-      const task = page.render(renderContext);
-      renderTaskRef.current = task;
-      await task.promise;
-      ctx.restore();
-    } catch (err: any) {
-      if (err?.name !== 'RenderingCancelledException') {
-        console.error('Page render error:', err);
-      }
-    } finally {
-      setPageRendering(false);
-    }
-  }, [pdfDoc]);
-
-  // Trigger page render when pageNum, zoomMultiplier, or doc changes
-  useEffect(() => {
-    if (pdfDoc && isPDF) {
-      void renderPage(pageNum, zoomMultiplier);
-    }
-  }, [pdfDoc, pageNum, zoomMultiplier, renderPage, isPDF]);
-
-  // ResizeObserver to re-fit automatically when orientation or screen width changes
-  useEffect(() => {
-    if (!containerRef.current || !pdfDoc || !isPDF) return;
-
-    let timeoutId: any;
-    const resizeObserver = new ResizeObserver(() => {
-      clearTimeout(timeoutId);
-      timeoutId = setTimeout(() => {
-        void renderPage(pageNum, zoomMultiplier);
-      }, 150);
-    });
-
-    resizeObserver.observe(containerRef.current);
-    return () => {
-      clearTimeout(timeoutId);
-      resizeObserver.disconnect();
-    };
-  }, [pdfDoc, pageNum, zoomMultiplier, renderPage, isPDF]);
+  }, [fileUrl, isPDF, initialCoverUrl]);
 
   // Load Text content if text file
   useEffect(() => {
@@ -297,32 +398,6 @@ export function FilePreviewModal({
     };
   }, [fileUrl, isText]);
 
-  // Touch Swipe Gesture handler for mobile page flipping
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length === 1) {
-      touchStartX.current = e.touches[0].clientX;
-      touchStartY.current = e.touches[0].clientY;
-    }
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (touchStartX.current === null || touchStartY.current === null) return;
-    const deltaX = e.changedTouches[0].clientX - touchStartX.current;
-    const deltaY = e.changedTouches[0].clientY - touchStartY.current;
-
-    // Trigger page flip on intentional horizontal swipe (> 60px)
-    if (Math.abs(deltaX) > 60 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
-      if (deltaX < 0 && pageNum < numPages) {
-        setPageNum((p) => p + 1); // Swipe Left -> Next Page
-      } else if (deltaX > 0 && pageNum > 1) {
-        setPageNum((p) => p - 1); // Swipe Right -> Prev Page
-      }
-    }
-
-    touchStartX.current = null;
-    touchStartY.current = null;
-  };
-
   // Hardware / Android Back Button gesture listener
   const popStateTriggeredRef = useRef(false);
 
@@ -346,17 +421,13 @@ export function FilePreviewModal({
     };
   }, [isOpen, onClose]);
 
-  // Keyboard navigation listener (Escape, Left/Right arrows)
+  // Keyboard navigation listener (Escape)
   useEffect(() => {
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
-      } else if (e.key === 'ArrowRight' && isPDF && pageNum < numPages) {
-        setPageNum((p) => p + 1);
-      } else if (e.key === 'ArrowLeft' && isPDF && pageNum > 1) {
-        setPageNum((p) => p - 1);
       }
     };
 
@@ -364,7 +435,7 @@ export function FilePreviewModal({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, isPDF, pageNum, numPages, onClose]);
+  }, [isOpen, onClose]);
 
   // Prevent background body scroll when open
   useEffect(() => {
@@ -376,6 +447,15 @@ export function FilePreviewModal({
       };
     }
   }, [isOpen]);
+
+  const pageNumbers = useMemo(() => {
+    const total = numPages || (initialCoverUrl ? 1 : 0);
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }, [numPages, initialCoverUrl]);
+
+  const handlePageVisible = useCallback((pageNum: number) => {
+    setActivePage(pageNum);
+  }, []);
 
   if (!isOpen || !file || typeof document === 'undefined') return null;
 
@@ -398,7 +478,7 @@ export function FilePreviewModal({
             </button>
           </div>
 
-          {/* Center: Title & Page Indicator */}
+          {/* Center: Title */}
           <div className="pdf-header-center">
             <div className="pdf-preview-titles">
               <h3 title={file.original_name}>{file.original_name}</h3>
@@ -439,7 +519,7 @@ export function FilePreviewModal({
               </div>
             )}
 
-            {/* Prominent, separated Download Button */}
+            {/* Prominent Download Button */}
             <button
               type="button"
               className="button primary compact download-cta"
@@ -453,17 +533,15 @@ export function FilePreviewModal({
           </div>
         </div>
 
-        {/* Responsive Document Viewer Canvas Body */}
+        {/* Responsive Document Viewer Body with Continuous WhatsApp-style Scroll */}
         <div 
           ref={containerRef}
           className="pdf-preview-body"
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
         >
-          {loading && (
+          {loading && !initialCoverUrl && (
             <div className="pdf-preview-loading">
               <Loader2 className="spinner" size={28} />
-              <p>Opening document preview…</p>
+              <p>Opening document…</p>
             </div>
           )}
 
@@ -477,10 +555,20 @@ export function FilePreviewModal({
             </div>
           )}
 
-          {/* PDF Canvas: 100% Fit-to-Width Responsive Rendering */}
+          {/* PDF Continuous Vertical Scroll: WhatsApp / Google Drive style */}
           {isPDF && !error && (
-            <div className="pdf-canvas-wrap">
-              <canvas ref={canvasRef} className="pdf-page-canvas" />
+            <div className="pdf-continuous-scroll">
+              {pageNumbers.map((num) => (
+                <PdfPageView
+                  key={num}
+                  pdfDoc={pdfDoc}
+                  pageNumber={num}
+                  zoomMultiplier={zoomMultiplier}
+                  containerWidth={containerWidth}
+                  initialCoverUrl={initialCoverUrl}
+                  onVisible={handlePageVisible}
+                />
+              ))}
             </div>
           )}
 
@@ -517,30 +605,10 @@ export function FilePreviewModal({
           )}
         </div>
 
-        {/* Clean Docked Page Switcher Footer for PDFs */}
+        {/* Sleek Floating Page Counter Badge (WhatsApp Document Viewer Style) */}
         {isPDF && numPages > 1 && (
-          <div className="pdf-preview-footer-dock">
-            <button
-              type="button"
-              className="preview-footer-btn"
-              onClick={() => setPageNum((p) => Math.max(1, p - 1))}
-              disabled={pageNum <= 1 || pageRendering}
-              aria-label="Previous Page"
-            >
-              <ChevronLeft size={15} /> <span>Prev</span>
-            </button>
-            <span className="pdf-dock-counter">
-              Page <b>{pageNum}</b> of {numPages}
-            </span>
-            <button
-              type="button"
-              className="preview-footer-btn"
-              onClick={() => setPageNum((p) => Math.min(numPages, p + 1))}
-              disabled={pageNum >= numPages || pageRendering}
-              aria-label="Next Page"
-            >
-              <span>Next</span> <ChevronRight size={15} />
-            </button>
+          <div className="pdf-floating-pill">
+            <span>Page <b>{activePage}</b> of {numPages}</span>
           </div>
         )}
       </div>

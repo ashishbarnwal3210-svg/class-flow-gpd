@@ -661,79 +661,98 @@
   to { transform: rotate(360deg); }
 }
 
-/* CLEAN DOCKED FOOTER NAVIGATION */
-.pdf-preview-footer-dock {
+/* CONTINUOUS VERTICAL PDF VIEWER (WhatsApp / Google Drive Style) */
+.pdf-continuous-scroll {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  gap: 14px !important;
+  width: 100% !important;
+  padding: 12px 0 68px 0 !important;
+  box-sizing: border-box !important;
+}
+
+.pdf-page-item {
+  position: relative !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  background: #ffffff !important;
+  border-radius: 4px !important;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.04) !important;
+  overflow: hidden !important;
+  transition: transform 0.2s ease !important;
+  box-sizing: border-box !important;
+}
+
+[data-theme="dark"] .pdf-page-item {
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5) !important;
+}
+
+.pdf-page-canvas {
+  display: block !important;
+  width: 100% !important;
+  height: auto !important;
+  background: #ffffff !important;
+}
+
+.pdf-page-preview-thumb {
+  display: block !important;
+  object-fit: contain !important;
+  background: #ffffff !important;
+}
+
+.pdf-page-placeholder {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  background: #f8fafc !important;
+  color: #64748b !important;
+}
+
+[data-theme="dark"] .pdf-page-placeholder {
+  background: #0f172a !important;
+  color: #94a3b8 !important;
+}
+
+.page-placeholder-badge {
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  padding: 3px 8px !important;
+  border-radius: 6px !important;
+  background: rgba(0, 0, 0, 0.06) !important;
+}
+
+[data-theme="dark"] .page-placeholder-badge {
+  background: rgba(255, 255, 255, 0.1) !important;
+}
+
+/* Floating WhatsApp-style Page Pill */
+.pdf-floating-pill {
   position: absolute !important;
-  bottom: 0 !important;
-  left: 0 !important;
-  right: 0 !important;
-  height: 52px !important;
-  background: rgba(255, 255, 255, 0.94) !important;
+  bottom: 20px !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  background: rgba(15, 23, 42, 0.88) !important;
+  color: #ffffff !important;
   backdrop-filter: blur(14px) !important;
   -webkit-backdrop-filter: blur(14px) !important;
-  border-top: 1px solid rgba(0, 0, 0, 0.08) !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  padding: 0 16px !important;
-  z-index: 25 !important;
-  box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.05) !important;
-}
-
-[data-theme="dark"] .pdf-preview-footer-dock {
-  background: rgba(17, 23, 40, 0.94) !important;
-  border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
-  box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.3) !important;
-}
-
-.preview-footer-btn {
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 5px !important;
-  height: 36px !important;
-  padding: 0 15px !important;
+  padding: 6px 16px !important;
   border-radius: 999px !important;
-  background: #f1f5f9 !important;
-  border: 1px solid #e2e8f0 !important;
-  color: #1e293b !important;
   font-size: 12px !important;
-  font-weight: 600 !important;
-  cursor: pointer !important;
-  transition: all 0.2s !important;
-}
-
-.preview-footer-btn:active {
-  transform: scale(0.96) !important;
-}
-
-.preview-footer-btn:disabled {
-  opacity: 0.35 !important;
-  cursor: not-allowed !important;
-}
-
-[data-theme="dark"] .preview-footer-btn {
-  background: rgba(255, 255, 255, 0.08) !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  color: #f1f5f9 !important;
-}
-
-.pdf-dock-counter {
-  font-size: 12.5px !important;
-  color: #475569 !important;
   font-weight: 500 !important;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.3) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  z-index: 35 !important;
+  pointer-events: none !important;
+  letter-spacing: 0.2px !important;
 }
 
-.pdf-dock-counter b {
-  color: #0284c7 !important;
-  font-weight: 700 !important;
-}
-
-[data-theme="dark"] .pdf-dock-counter {
-  color: #cbd5e1 !important;
-}
-
-[data-theme="dark"] .pdf-dock-counter b {
+.pdf-floating-pill b {
   color: #38bdf8 !important;
+  font-weight: 700 !important;
 }
 
 .pdf-tag-indicator {
